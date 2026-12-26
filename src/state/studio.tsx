@@ -32,6 +32,11 @@ export interface Studio {
   clips: ReadonlyMap<string, Clip>;
   timeline: Timeline;
   saveState: SaveState;
+  /** A video is being read in; the timeline is about to change. */
+  importing: boolean;
+  /** The shot Film should open on, when sent there to replace one. */
+  focusShot: string | null;
+  setFocusShot: (id: string | null) => void;
   /** Whether this server has a writing assistant configured. */
   ai: boolean;
   update: (patch: Partial<Project> | ((p: Project) => Partial<Project>)) => void;
@@ -53,7 +58,7 @@ export interface Studio {
   ) => Promise<number>;
   listProjects: () => Promise<Project[]>;
   openProject: (id: string) => Promise<void>;
-  startProject: () => void;
+  startProject: () => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
 }
 
@@ -64,6 +69,8 @@ export function useStudio(): Studio {
   if (!studio) throw new Error("useStudio needs StudioProvider");
   return studio;
 }
+
+const LEAVE = "This reel couldn’t be saved on this device. Leave it and lose the changes?";
 
 function isBlank(p: Project): boolean {
   return !p.idea.trim() && !p.postText?.trim() && p.shots.every((s) => !s.line.trim() && !s.clipId);
@@ -86,9 +93,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const latest = useRef(project);
   const clipsRef = useRef(clips);
   const saved = useRef<Project | null>(null);
-  const clipWrites = useRef(0);
-  /** Footage that only exists in this tab; saving the edit again does not fix that. */
-  const clipLost = useRef(false);
+  /** Footage known to be in storage; anything else is written with the next save. */
+  const stored = useRef(new Set<string>());
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
+  const [importing, setImporting] = useState(0);
+  const [focusShot, setFocusShot] = useState<string | null>(null);
 
   const putClips = useCallback((next: ReadonlyMap<string, Clip>) => {
     clipsRef.current = next;
@@ -100,37 +109,64 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProject(next);
   }, []);
 
-  const settle = useCallback(() => {
+  /** Resolves to whether everything is safely stored. Saves run one at a time, in order. */
+  const flush = useCallback((): Promise<boolean> => {
     const p = latest.current;
-    if (clipWrites.current === 0 && (saved.current === p || isBlank(p))) {
-      setSaveState((s) => (s === "failed" ? s : "saved"));
-    }
+    const footage = clipsRef.current;
+    const save = async (): Promise<boolean> => {
+      const current = () => latest.current.id === p.id;
+      // A reel nobody has touched is not worth keeping; one that was emptied is.
+      if (saved.current === p || (current() && !saved.current && isBlank(p))) {
+        if (latest.current === p) setSaveState("saved");
+        return true;
+      }
+      const added = p.shots.flatMap((s) => {
+        const clip = s.clipId && !stored.current.has(s.clipId) ? footage.get(s.clipId) : undefined;
+        return clip ? [clip] : [];
+      });
+      try {
+        await db.saveReel(p, [...new Set(added)]);
+      } catch (e) {
+        console.error(e);
+        if (current()) setSaveState("failed");
+        return false;
+      }
+      added.forEach((c) => stored.current.add(c.id));
+      if (current()) {
+        saved.current = p;
+        remember(p.id);
+        setSaveState(latest.current === p ? "saved" : "saving");
+      }
+      return true;
+    };
+    const result = writes.current.then(save);
+    writes.current = result;
+    return result;
   }, []);
-
-  const flush = useCallback(async () => {
-    const p = latest.current;
-    if (saved.current === p || isBlank(p)) {
-      settle();
-      return;
-    }
-    try {
-      await db.saveProject(p);
-      saved.current = p;
-      remember(p.id);
-      setSaveState((s) => (s === "failed" && clipLost.current ? s : "saving"));
-      settle();
-    } catch (e) {
-      console.error(e);
-      setSaveState("failed");
-    }
-  }, [settle]);
 
   const show = useCallback(
     async (p: Project) => {
       const loaded = await db.loadClips(p.id);
-      putClips(new Map(loaded.map((c) => [c.id, c])));
+      loaded.forEach((c) => stored.current.add(c.id));
+      const footage = new Map(loaded.map((c) => [c.id, c]));
+      putClips(footage);
       saved.current = p;
-      commit(p);
+      // Never claim footage that is not there.
+      const lost = p.shots.some((s) => s.clipId && !footage.has(s.clipId));
+      commit(
+        lost
+          ? {
+              ...p,
+              shots: p.shots.map((s) =>
+                s.clipId && !footage.has(s.clipId)
+                  ? { ...s, clipId: null, trimStart: 0, trimEnd: 0, captions: null }
+                  : s,
+              ),
+            }
+          : p,
+      );
+      setFocusShot(null);
+      setSaveState("saved");
       remember(p.id);
     },
     [commit, putClips],
@@ -201,36 +237,27 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const setStep = useCallback((step: Step) => update({ step }), [update]);
 
-  const persistClip = useCallback(
-    async (clip: Clip) => {
-      clipWrites.current++;
-      try {
-        // Ask the browser not to evict footage under storage pressure.
-        void navigator.storage?.persist?.().catch(() => undefined);
-        await db.saveClip(clip);
-      } catch (e) {
-        console.error(e);
-        clipLost.current = true;
-        setSaveState("failed");
-      }
-      clipWrites.current--;
-      settle();
-    },
-    [settle],
-  );
-
+  /** Lets go of unused footage in this tab. Storage lets go of it with the next successful save. */
   const forgetUnused = useCallback(() => {
     const used = new Set(latest.current.shots.map((s) => s.clipId));
-    const gone = [...clipsRef.current.keys()].filter((id) => !used.has(id));
-    if (!gone.length) return;
-    const next = new Map(clipsRef.current);
-    gone.forEach((id) => next.delete(id));
-    putClips(next);
-    void db.deleteClips(gone).catch(() => undefined);
+    const kept = [...clipsRef.current].filter(([id]) => used.has(id));
+    if (kept.length !== clipsRef.current.size) putClips(new Map(kept));
   }, [putClips]);
 
+  /** Counts imports, so nobody exports the old footage while the new is on its way. */
+  const whileImporting = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
+    setImporting((n) => n + 1);
+    // Ask the browser not to evict footage under storage pressure.
+    void navigator.storage?.persist?.().catch(() => undefined);
+    try {
+      return await work();
+    } finally {
+      setImporting((n) => n - 1);
+    }
+  }, []);
+
   const attachClip = useCallback<Studio["attachClip"]>(
-    async (shotId, file, name, recorded) => {
+    (shotId, file, name, recorded) => whileImporting(async () => {
       const projectId = latest.current.id;
       const clip = await importClip(file, { projectId, name, recorded });
       const line = latest.current.shots.find((s) => s.id === shotId)?.line ?? "";
@@ -252,10 +279,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         card: false,
         captions,
       });
+      // New footage has not been watched yet.
+      update((p) => ({ checked: p.checked?.filter((id) => id !== shotId) ?? [] }));
       forgetUnused();
-      await persistClip(clip);
-    },
-    [persistClip, putClips, updateShot, forgetUnused],
+      await flush();
+    }),
+    [flush, whileImporting, putClips, update, updateShot, forgetUnused],
   );
 
   const removeClip = useCallback<Studio["removeClip"]>(
@@ -267,7 +296,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const attachOneTake = useCallback<Studio["attachOneTake"]>(
-    async (file, name, recorded, signal, onProgress) => {
+    (file, name, recorded, signal, onProgress) => whileImporting(async () => {
       const projectId = latest.current.id;
       const clip = await importClip(file, { projectId, name, recorded });
       const { speech } = await clipSound(clip);
@@ -298,10 +327,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const written = shots.filter((s) => s.line.trim() || s.clipId);
         update({ shots: [...written, shot] });
         forgetUnused();
-        await persistClip(clip);
+        await flush();
         return 0;
       }
       update({
+        checked: [],
         shots: shots.map((s, i) => {
           const cut = cuts.find((c) => c.lineIndex === i);
           if (!cut) return s;
@@ -322,33 +352,37 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }),
       });
       forgetUnused();
-      await persistClip(clip);
+      await flush();
       return cuts.length;
-    },
-    [persistClip, putClips, update, forgetUnused],
+    }),
+    [flush, whileImporting, putClips, update, forgetUnused],
   );
 
   const openProject = useCallback<Studio["openProject"]>(
     async (id) => {
-      await flush();
+      if (!(await flush()) && !window.confirm(LEAVE)) return;
       const found = (await db.listProjects()).find((p) => p.id === id);
       if (found) await show(found);
     },
     [flush, show],
   );
 
-  const startProject = useCallback(() => {
-    void flush();
+  const startProject = useCallback(async () => {
+    if (!(await flush()) && !window.confirm(LEAVE)) return;
     putClips(new Map());
     const fresh = newProject();
     saved.current = null;
     commit(fresh);
+    setFocusShot(null);
+    setSaveState("saved");
   }, [flush, commit, putClips]);
 
   const deleteProject = useCallback<Studio["deleteProject"]>(
     async (id) => {
+      await writes.current;
       await db.deleteProject(id);
       if (latest.current.id === id) {
+        saved.current = null;
         putClips(new Map());
         commit(newProject());
       }
@@ -368,6 +402,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clips,
       timeline,
       saveState,
+      importing: importing > 0,
+      focusShot,
+      setFocusShot,
       ai,
       update,
       updateShot,
@@ -381,7 +418,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       deleteProject,
     }),
     [
-      ready, project, peek, clips, timeline, saveState, ai, update, updateShot, setStep,
+      ready, project, peek, clips, timeline, saveState, importing, focusShot, ai, update, updateShot, setStep,
       attachClip, removeClip, attachOneTake, openProject, startProject, deleteProject,
     ],
   );

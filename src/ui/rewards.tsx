@@ -10,10 +10,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { countWords, speakingSeconds } from "@/core/project";
-import { STEPS, type Clip, type Project, type Step } from "@/core/types";
+import { countWords, isFilmed, speakingSeconds } from "@/core/project";
+import { STEPS, type Project, type Step } from "@/core/types";
 import { useStudio } from "@/state/studio";
-import { Button, Icon, Poster } from "./kit";
+import { Button, Icon, useBackGuard } from "./kit";
 import { Ring } from "./ring";
 import { addFinished, finishedReels, milestone, play } from "./trophies";
 
@@ -29,7 +29,8 @@ interface Win {
   detail: string;
   wins: Step[];
   stats: Stat[];
-  poster: Clip | undefined;
+  /** The finished file, playing inside its own ring. */
+  reel: { blob: Blob; watch: () => void } | null;
 }
 
 const HEADLINES: Record<Step, string> = {
@@ -60,7 +61,33 @@ function CountUp({ value }: { value: number }) {
   );
 }
 
-function WinScreen({ win, done }: { win: Win; done: () => void }) {
+function ReelInRing({ blob }: { blob: Blob }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const url = URL.createObjectURL(blob);
+    el.src = url;
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) void el.play().catch(() => undefined);
+    return () => {
+      el.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+  }, [blob]);
+  return (
+    <video
+      ref={ref}
+      muted
+      loop
+      playsInline
+      aria-label="Your finished reel"
+      className="block size-[min(12.5rem,26.5dvh)] animate-pop rounded-full bg-stage object-cover [animation-delay:500ms]"
+    />
+  );
+}
+
+function WinScreen({ win, next, close }: { win: Win; next: () => void; close: () => void }) {
+  useBackGuard(close);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -78,7 +105,7 @@ function WinScreen({ win, done }: { win: Win; done: () => void }) {
       aria-label={win.headline}
       onCancel={(e) => {
         e.preventDefault();
-        done();
+        close();
       }}
       className="m-0 h-dvh max-h-none w-full max-w-none overflow-x-hidden bg-signal text-ink"
     >
@@ -87,10 +114,8 @@ function WinScreen({ win, done }: { win: Win; done: () => void }) {
           <div className="relative grid place-items-center">
             <span aria-hidden="true" className={`ring-pulse absolute rounded-full border-2 border-ink ${ring}`} />
             <Ring done={win.wins} closing={win.step} width={8} className={ring}>
-              {win.poster ? (
-                <span className="block size-[min(12.5rem,26.5dvh)] animate-pop overflow-hidden rounded-full [animation-delay:500ms]">
-                  <Poster clip={win.poster} />
-                </span>
+              {win.reel ? (
+                <ReelInRing blob={win.reel.blob} />
               ) : (
                 <span className="font-display text-7xl font-black tracking-tight tabular-nums">
                   {win.wins.length}
@@ -115,7 +140,7 @@ function WinScreen({ win, done }: { win: Win; done: () => void }) {
             ))}
           </dl>
         </div>
-        <Button autoFocus variant="dark" size="lg" className="mt-8 w-full" onClick={done}>
+        <Button autoFocus variant="dark" size="lg" className="mt-8 w-full" onClick={next}>
           {label}
           <Icon name={win.to ? "arrow" : "play"} />
         </Button>
@@ -127,10 +152,10 @@ function WinScreen({ win, done }: { win: Win; done: () => void }) {
 interface Rewards {
   /** A quick acknowledgement that does not get in the way. */
   cheer: (text: string) => void;
-  /** Move on. The first time a step is completed on a reel, its arc closes first. */
+  /** Move on. If that completes a step for the first time on this reel, its arc closes first. */
   advance: (to: Step) => void;
   /** The file exists: the ring closes, and there is one more reel to your name. */
-  premiere: () => void;
+  premiere: (blob: Blob, watch: () => void) => void;
 }
 const Context = createContext<Rewards | null>(null);
 export function useRewards(): Rewards {
@@ -151,7 +176,7 @@ function Toast({ text }: { text: string }) {
     >
       <p
         role="status"
-        className="toast absolute top-[calc(12px+env(safe-area-inset-top))] left-1/2 flex w-max max-w-[92vw] animate-toast items-center gap-3 rounded-full bg-ink py-2.5 pr-6 pl-2.5 font-display text-base font-bold text-white shadow-[0_8px_24px_#17150f40]"
+        className="toast absolute bottom-[calc(176px+env(safe-area-inset-bottom))] left-1/2 md:bottom-12 flex w-max max-w-[92vw] animate-toast items-center gap-3 rounded-full bg-ink py-2.5 pr-6 pl-2.5 font-display text-base font-bold text-white shadow-[0_8px_24px_#17150f40]"
       >
         <span className="grid size-8 place-items-center rounded-full bg-signal text-ink">
           <Icon name="check" size={17} />
@@ -175,6 +200,16 @@ function statsFor(step: Step, project: Project, shots: number, seconds: number):
   return [{ value: shots, label: shots === 1 ? "shot" : "shots" }, length];
 }
 
+/** Whether a step is really complete, not just walked past. */
+function complete(step: Step, project: Project): boolean {
+  const { shots, checked = [] } = project;
+  const filmed = shots.filter(isFilmed);
+  if (step === "write") return shots.some((s) => s.line.trim());
+  if (step === "shoot") return filmed.length > 0 && filmed.length === shots.length;
+  if (step === "cut") return filmed.length > 0 && filmed.every((s) => checked.includes(s.id));
+  return false;
+}
+
 const DETAILS: Record<Step, string> = {
   write: "Next, film it one line at a time.",
   shoot: "Your shots are already joined up.",
@@ -183,7 +218,7 @@ const DETAILS: Record<Step, string> = {
 };
 
 export function RewardsProvider({ children }: { children: ReactNode }) {
-  const { peek, clips, timeline, update, setStep } = useStudio();
+  const { peek, timeline, update, setStep } = useStudio();
   const [win, setWin] = useState<Win | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
 
@@ -199,12 +234,12 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const award = useCallback(
-    (step: Step, to: Step | null) => {
+    (step: Step, to: Step | null, reel: Win["reel"] = null) => {
       const project = peek();
-      const wins = STEPS.filter((s) => s === step || project.wins?.includes(s));
+      // A finished file means every step behind it is settled, whichever way it got there.
+      const wins = STEPS.filter((s) => step === "finish" || s === step || project.wins?.includes(s));
       const stats = statsFor(step, project, timeline.segments.length, timeline.seconds);
       let detail = DETAILS[step];
-      let poster: Clip | undefined;
       if (step === "finish") {
         const before = finishedReels().length;
         const count = addFinished(project.id);
@@ -212,29 +247,26 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
         detail =
           count === 1 ? "Your first one." : from === count && count > before ? `Milestone reached: ${count} reels.` : "Ready to post.";
         stats.push({ value: count, label: count === 1 ? "reel made" : "reels made" });
-        poster = timeline.segments
-          .map((s) => (s.shot.clipId ? clips.get(s.shot.clipId) : undefined))
-          .find((c) => c?.poster);
       }
       update({ wins });
       setToast(null);
-      setWin({ step, to, wins, stats, detail, poster, headline: HEADLINES[step] });
+      setWin({ step, to, wins, stats, detail, reel, headline: HEADLINES[step] });
     },
-    [peek, update, timeline, clips],
+    [peek, update, timeline],
   );
 
   const value = useMemo<Rewards>(
     () => ({
       cheer,
       advance: (to) => {
-        const { step, wins, shots } = peek();
-        const done = step === "write" ? shots.some((s) => s.line.trim()) : step !== "finish";
-        if (done && !wins?.includes(step) && STEPS.indexOf(to) > STEPS.indexOf(step)) award(step, to);
+        const project = peek();
+        const { step, wins } = project;
+        if (complete(step, project) && !wins?.includes(step) && STEPS.indexOf(to) > STEPS.indexOf(step)) award(step, to);
         else setStep(to);
       },
-      premiere: () => {
+      premiere: (blob, watch) => {
         if (peek().wins?.includes("finish")) cheer("New version ready");
-        else award("finish", null);
+        else award("finish", null, { blob, watch });
       },
     }),
     [cheer, award, peek, setStep],
@@ -247,9 +279,11 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
       {win && (
         <WinScreen
           win={win}
-          done={() => {
+          close={() => setWin(null)}
+          next={() => {
             setWin(null);
             if (win.to) setStep(win.to);
+            win.reel?.watch();
           }}
         />
       )}

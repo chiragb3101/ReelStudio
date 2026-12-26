@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/api/ai/route";
-import { limitsFromEnv, MemoryLimiter } from "./limits";
+import { allowed, limitsFromEnv, MemoryLimiter } from "./limits";
 import { buildPrompt, resultSchema } from "./prompts";
 
 const draft = { task: "draft", idea: "Founders undercharge", tone: "direct" };
@@ -89,6 +89,10 @@ describe("limits", () => {
     expect([limiter.take("a", 1, 10), limiter.take("a", 1, 10)]).toEqual([true, false]);
     now = 10;
     expect(limiter.take("a", 1, 10)).toBe(true);
+  });
+  it("treats a limiter that did not answer as a failure, not a yes", () => {
+    expect(() => allowed({ success: true, reason: "timeout" })).toThrow();
+    expect(allowed({ success: true })).toBe(true);
   });
   it("ignores nonsense settings but honours zero", () => {
     expect(limitsFromEnv({ AI_LIMIT_PER_DAY: "lots" }).perDay).toBe(500);

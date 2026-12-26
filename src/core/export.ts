@@ -129,7 +129,9 @@ export async function exportReel(options: {
   }
   if (!target.buffer) throw new UserError("The export came out empty. Try again.");
   const blob = new Blob([target.buffer], { type: "video/mp4" });
-  return { blob, ...(await inspect(blob, timeline.seconds)) };
+  const checked = await inspect(blob, timeline.seconds);
+  signal.throwIfAborted();
+  return { blob, ...checked };
 }
 
 async function eachFrame(

@@ -26,13 +26,33 @@ function sameSite(request: Request): boolean {
   }
 }
 
+/** The body as text, or null once it passes the limit, without reading the rest. */
+async function readUpTo(request: Request, limit: number): Promise<string | null> {
+  if (Number(request.headers.get("content-length")) > limit) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
 export async function POST(request: Request) {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) return fail(503, "The writing assistant isn't available here. You can write it yourself.");
   if (!sameSite(request)) return fail(403, "This only works from inside ReelStudio.");
 
-  const raw = await request.text();
-  if (raw.length > MAX_BODY) return fail(413, "That's too much text. Shorten it and try again.");
+  const raw = await readUpTo(request, MAX_BODY);
+  if (raw === null) return fail(413, "That's too much text. Shorten it and try again.");
   let json: unknown;
   try {
     json = JSON.parse(raw);

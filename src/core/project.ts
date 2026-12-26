@@ -23,6 +23,11 @@ export function newShot(line = "", direction = ""): Shot {
   };
 }
 
+/** In the reel: has footage, or stands as a text card. */
+export function isFilmed(s: Shot): boolean {
+  return !!s.clipId || (s.card && !!s.line.trim());
+}
+
 export function newProject(): Project {
   const now = Date.now();
   return {

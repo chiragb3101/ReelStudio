@@ -79,7 +79,7 @@ export function Monitor({ playback }: { playback: Playback }) {
 
   return (
     <div>
-      <div className="relative mx-auto aspect-9/16 h-[34dvh] min-h-52 overflow-hidden rounded-3xl bg-stage shadow-[0_10px_30px_#17150f40] md:h-auto md:w-full md:rounded-[36px]">
+      <div className="relative mx-auto aspect-9/16 h-[34dvh] min-h-44 overflow-hidden rounded-3xl bg-stage shadow-[0_10px_30px_#17150f40] md:h-auto md:w-full md:rounded-[36px]">
         <canvas ref={canvas} className="size-full" aria-label="Your reel" role="img" />
         <button
           type="button"

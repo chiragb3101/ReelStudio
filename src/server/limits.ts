@@ -44,6 +44,12 @@ export class MemoryLimiter {
 
 const memory = new MemoryLimiter();
 
+/** The Upstash client says yes when Redis is too slow to answer. For spending, that has to be a no. */
+export function allowed(response: { success: boolean; reason?: string }): boolean {
+  if (response.reason === "timeout") throw new Error("rate limiter timed out");
+  return response.success;
+}
+
 export type Verdict = "ok" | "visitor" | "everyone";
 
 export async function checkLimits(visitor: string): Promise<Verdict> {
@@ -58,13 +64,13 @@ export async function checkLimits(visitor: string): Promise<Verdict> {
       limiter: Ratelimit.fixedWindow(perVisitorPerHour, "1 h"),
       prefix: "reelstudio:visitor",
     });
-    if (!(await one.limit(visitor)).success) return "visitor";
+    if (!allowed(await one.limit(visitor))) return "visitor";
     const all = new Ratelimit({
       redis,
       limiter: Ratelimit.fixedWindow(perDay, "1 d"),
       prefix: "reelstudio:all",
     });
-    return (await all.limit("all")).success ? "ok" : "everyone";
+    return allowed(await all.limit("all")) ? "ok" : "everyone";
   }
   if (!memory.take(`v:${visitor}`, perVisitorPerHour, HOUR)) return "visitor";
   return memory.take("all", perDay, 24 * HOUR) ? "ok" : "everyone";

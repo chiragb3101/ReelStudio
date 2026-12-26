@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Shot } from "@/core/types";
-import { Button, Icon, IconButton, timecode, useErrorText } from "./kit";
+import { Button, Icon, IconButton, timecode, useBackGuard, useErrorText } from "./kit";
 
 const formats = [
   "video/mp4;codecs=avc1.640028,mp4a.40.2",
@@ -224,6 +224,7 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
       return;
     close();
   }
+  useBackGuard(exit);
   function reset() {
     setTake(undefined);
     setSilent(false);

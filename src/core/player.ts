@@ -9,6 +9,9 @@ export interface PlayerState {
   frame: number;
 }
 
+/** Seconds of sound to have ready. */
+const AHEAD = 8;
+
 interface Deck {
   video: HTMLVideoElement;
   clipId: string | null;
@@ -157,8 +160,9 @@ export class Player {
     if (!found) {
       found = segmentAudio(segment, clip);
       found.catch(() => this.mixes.delete(key));
-      if (this.mixes.size > 24) this.mixes.clear();
       this.mixes.set(key, found);
+      const [oldest] = this.mixes.keys();
+      if (this.mixes.size > 6 && oldest) this.mixes.delete(oldest);
     }
     return found;
   }
@@ -176,7 +180,7 @@ export class Player {
 
     try {
       const segments = this.timeline.segments.filter((s) => s.startFrame + s.frames > from);
-      const buffers = await Promise.all(segments.map((s) => this.mix(s)));
+      await this.mix(segments[0]);
       await resumed;
       if (token !== this.playToken || this.dead) return;
       const first = segments[0];
@@ -189,21 +193,34 @@ export class Player {
       const at = this.audio.currentTime + 0.06;
       this.playFrom = from;
       this.clockStart = at;
-      this.nodes = segments.map((s, i) => {
-        const node = this.audio!.createBufferSource();
-        node.buffer = buffers[i];
-        node.connect(this.audio!.destination);
-        const offset = (s.startFrame - from) / FPS;
-        if (offset >= 0) node.start(at + offset);
-        else node.start(at, -offset);
-        return node;
-      });
       this.set({ loading: false });
+      void this.feed(segments, token, this.audio);
       this.tick();
     } catch (e) {
       if (token !== this.playToken) return;
       this.set({ playing: false, loading: false });
       throw e;
+    }
+  }
+
+  /** Queue sound a little ahead of the playhead, so a long reel never sits decoded in memory. */
+  private async feed(segments: readonly Segment[], token: number, audio: AudioContext) {
+    for (const s of segments) {
+      const at = this.clockStart + (s.startFrame - this.playFrom) / FPS;
+      while (at - audio.currentTime > AHEAD) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (token !== this.playToken || this.dead) return;
+      }
+      const buffer = await this.mix(s).catch(() => null);
+      if (token !== this.playToken || this.dead || !this.state.playing) return;
+      if (!buffer) continue;
+      const node = audio.createBufferSource();
+      node.buffer = buffer;
+      node.connect(audio.destination);
+      const late = audio.currentTime - at;
+      if (late <= 0) node.start(at);
+      else if (late < buffer.duration) node.start(0, late);
+      this.nodes.push(node);
     }
   }
 
@@ -222,9 +239,10 @@ export class Player {
       const deck = this.deckFor(segment);
       if (deck) {
         const want = this.sourceTime(segment, frame);
-        if (Math.abs(deck.video.currentTime - want) > 0.2 && !deck.video.seeking) {
-          deck.video.currentTime = want;
-        }
+        const behind = want - deck.video.currentTime;
+        if (Math.abs(behind) > 0.2 && !deck.video.seeking) deck.video.currentTime = want;
+        // Small drift is pulled in by speed; seeking for it would stutter.
+        deck.video.playbackRate = Math.abs(behind) < 0.03 ? 1 : behind > 0 ? 1.06 : 0.94;
         if (deck.video.paused) void deck.video.play().catch(() => undefined);
       }
       const next = this.timeline.segments[segment.index + 1];

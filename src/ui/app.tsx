@@ -9,7 +9,7 @@ import { CutStep } from "./cut";
 import { FinishStep } from "./finish";
 import { ShootStep } from "./shoot";
 import { WriteStep } from "./write";
-import { Button, Dialog, Icon, IconButton, Notice, Toggle, useErrorText } from "./kit";
+import { Button, Dialog, guardBack, Icon, IconButton, Notice, Toggle, useErrorText } from "./kit";
 import { RewardsProvider, useRewards } from "./rewards";
 import { Logo, Ring } from "./ring";
 import { finishedReels, milestone, play, setSound, soundOn } from "./trophies";
@@ -28,8 +28,11 @@ function Reels({ close }: { close: () => void }) {
   useEffect(() => {
     void listProjects()
       .then(setList)
-      .catch((e) => setError(errorText(e)));
-  }, [listProjects, errorText]);
+      .catch(() => {
+        setList([]);
+        setError("This browser won’t let us keep reels on this device. Private browsing can cause that.");
+      });
+  }, [listProjects]);
   return (
     <Dialog open title={deleting ? "Delete reel?" : "My reels"} onClose={close}>
       {error && <Notice tone="error">{error}</Notice>}
@@ -77,15 +80,12 @@ function Reels({ close }: { close: () => void }) {
             variant="dark"
             size="lg"
             className="mt-4 mb-2 w-full"
-            onClick={() => {
-              startProject();
-              close();
-            }}
+            onClick={() => void startProject().then(close)}
           >
             <Icon name="plus" />
             New reel
           </Button>
-          {!list?.length && (
+          {!list?.length && !error && (
             <p className="mt-4 text-center text-soft">
               {list ? "Your saved reels will appear here." : "Loading…"}
             </p>
@@ -145,7 +145,7 @@ export function App() {
 
 function Shell() {
   const { advance } = useRewards();
-  const { project, ready, saveState, setStep, timeline, update } = useStudio();
+  const { project, ready, saveState, setStep, timeline, update, importing } = useStudio();
   const wins = project.wins ?? [];
   const { step, id, shots } = project;
   const [menu, setMenu] = useState<"reels">();
@@ -177,13 +177,17 @@ function Shell() {
     function back(e: PopStateEvent) {
       const next: Step = e.state?.reelStep;
       if (!STEPS.includes(next)) return;
-      setMenu(undefined);
+      if (guardBack()) {
+        // Something was open on top: Back dealt with that, so stay on this step.
+        history.pushState({ reelStep: step }, "", location.href);
+        return;
+      }
       setLocked(undefined);
       setStep(next === "write" || (next === "shoot" ? canShoot : canCut) ? next : "write");
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [canShoot, canCut, setStep]);
+  }, [canShoot, canCut, setStep, step]);
   if (!ready)
     return (
       <div role="status" className="grid min-h-dvh place-content-center justify-items-center gap-3 font-display text-lg">
@@ -192,12 +196,12 @@ function Shell() {
       </div>
     );
   const StepView = { write: WriteStep, shoot: ShootStep, cut: CutStep, finish: FinishStep }[step];
-  const lockReason = (s: Step) =>
-    s === "shoot" && !canShoot
-      ? "Write a line first, or choose “I have a video”."
-      : (s === "cut" || s === "finish") && !canCut
-        ? "Add a clip or text card first."
-        : "";
+  const lockReason = (s: Step) => {
+    if (importing && s !== step) return "Still preparing your video. One moment.";
+    if (s === "shoot" && !canShoot) return "Write a line first, or choose “I have a video”.";
+    if ((s === "cut" || s === "finish") && !canCut) return "Add a clip or text card first.";
+    return "";
+  };
   function go(s: Step) {
     const reason = lockReason(s);
     setLocked(reason ? s : undefined);
@@ -219,7 +223,7 @@ function Shell() {
             <span className="max-md:sr-only">ReelStudio</span>
           </span>
           <nav aria-label="Steps" className="flex-1 md:mx-auto md:max-w-xl">
-            <ol className="flex items-center">
+            <ol className="flex items-start">
               {STEPS.map((s, i) => {
                 const current = step === s;
                 const won = wins.includes(s);
@@ -228,21 +232,27 @@ function Shell() {
                     {i > 0 && (
                       <li
                         aria-hidden="true"
-                        className={`mx-1 h-1.5 min-w-1 flex-1 rounded-full transition-colors duration-500 ${wins.includes(STEPS[i - 1]) ? "bg-ink" : "bg-ink/20"}`}
+                        className={`mt-[18px] h-1 min-w-1 flex-1 rounded-full transition-colors duration-500 ${wins.includes(STEPS[i - 1]) ? "bg-ink" : "bg-ink/20"}`}
                       />
                     )}
                     <li>
-                    <button
-                      type="button"
-                      aria-current={current ? "step" : undefined}
-                      aria-label={NAMES[s]}
-                      onClick={() => go(s)}
-                      className={`flex h-11 min-w-11 items-center justify-center rounded-full font-display text-lg font-bold ${
-                        current ? "bg-white px-4" : won ? "bg-ink text-signal" : "bg-ink/10 text-umber"
-                      }`}
-                    >
-                      {current ? NAMES[s] : won ? <Icon name="check" size={20} /> : i + 1}
-                    </button>
+                      <button
+                        type="button"
+                        aria-current={current ? "step" : undefined}
+                        onClick={() => go(s)}
+                        className="grid min-h-12 w-13 content-start justify-items-center gap-0.5 rounded-2xl pt-1.5"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`grid size-7 place-items-center rounded-full font-display text-sm font-extrabold ${
+                            won ? "bg-ink text-signal" : current ? "bg-white" : "bg-ink/10 text-umber"
+                          } ${current ? "ring-3 ring-white" : ""}`}
+                        >
+                          {won ? <Icon name="check" size={15} /> : i + 1}
+                        </span>
+                        <span className={`text-xs ${current ? "font-extrabold" : "font-medium text-umber"}`}>{NAMES[s]}</span>
+                        {won && <span className="sr-only">, done</span>}
+                      </button>
                     </li>
                   </Fragment>
                 );

@@ -80,6 +80,8 @@ export interface Project {
   postText: string | null;
   /** Steps completed at least once; each earned its sticker. Missing on older reels. */
   wins?: Step[];
+  /** Shots played back in Cut, by id. */
+  checked?: string[];
 }
 
 export interface Clip {

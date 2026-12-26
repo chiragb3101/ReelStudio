@@ -1,4 +1,4 @@
-import { paginate, type CaptionPage } from "./captions";
+import { paginate, wordsWithin, type CaptionPage } from "./captions";
 import type { Segment } from "./timeline";
 import { FPS, FRAME_H, FRAME_W, type CoverLayout, type Style } from "./types";
 
@@ -182,16 +182,17 @@ function drawCard(ctx: Ctx, line: string, accent: string) {
   lines.forEach((l, i) => ctx.fillText(l, 110, top + i * size + size * 0.8));
 }
 
-const pageCache = new WeakMap<object, CaptionPage[]>();
+const pageCache = new WeakMap<object, { key: string; pages: CaptionPage[] }>();
 
 function pagesFor(segment: Segment): CaptionPage[] {
   const captions = segment.shot.captions;
   if (!captions) return [];
-  let pages = pageCache.get(captions);
-  if (!pages) {
-    pages = paginate(captions.words);
-    pageCache.set(captions, pages);
-  }
+  const key = `${segment.sourceStart}:${segment.frames}`;
+  const known = pageCache.get(captions);
+  if (known?.key === key) return known.pages;
+  const end = segment.sourceStart + segment.frames / FPS;
+  const pages = paginate(wordsWithin(captions.words, segment.sourceStart, end));
+  pageCache.set(captions, { key, pages });
   return pages;
 }
 

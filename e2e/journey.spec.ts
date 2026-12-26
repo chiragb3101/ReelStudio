@@ -32,6 +32,20 @@ async function goTo(page: Page, step: "Film" | "Cut" | "Finish") {
   await expect(page.getByRole("heading", { level: 1, name: `${step} it` })).toBeVisible();
 }
 
+/** Play the cut to the end: only a reel that was watched closes the Cut arc. */
+async function watch(page: Page) {
+  await page.getByRole("button", { name: /^Shot 1,/ }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(page.getByText("You’ve seen every shot. Happy with it?")).toBeVisible({ timeout: 60_000 });
+}
+
+/** Move on from a step that was not completed: no arc, no celebration. */
+async function skipTo(page: Page, step: "Cut" | "Finish") {
+  await page.getByRole("button", { name: `${step} it`, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `${step} it` })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
 async function make(page: Page) {
   await page.getByRole("button", { name: "Make the video" }).click();
   await page.getByRole("dialog", { name: "Reel finished" }).getByRole("button").click({ timeout: 120_000 });
@@ -69,6 +83,7 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue(HOOK);
   await page.getByRole("button", { name: /^Shot 2,/ }).click();
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue(STORY);
+  await watch(page);
 
   await goTo(page, "Finish");
   await expect(page.getByRole("textbox", { name: "Title" })).not.toBeEmpty();
@@ -122,7 +137,7 @@ test("a take recorded in the app survives a reload and exports", async ({ page }
   await page.reload();
   await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible();
   await goTo(page, "Cut");
-  await goTo(page, "Finish");
+  await skipTo(page, "Finish");
   await make(page);
   const button = page.getByRole("button", { name: "Download MP4" });
   await expect(button).toBeVisible();
@@ -144,4 +159,101 @@ test("dead ends explain themselves", async ({ page }) => {
     name: "notes.mp4", mimeType: "video/mp4", buffer: Buffer.from("this is not a video"),
   });
   await expect(page.getByText(/isn't a video we can read/)).toBeVisible();
+});
+
+test("editing keeps what was made honest", async ({ page }) => {
+  await page.route(/huggingface\.co|hf\.co|jsdelivr\.net/, (r) => r.abort());
+  await page.goto("/");
+  const lines = page.getByRole("textbox", { name: /^Line \d+$/ });
+  await lines.nth(0).fill("The first card.");
+  await lines.nth(1).fill("The second card.");
+  await goTo(page, "Film");
+
+  // Back leaves an open camera, not the step behind it.
+  await page.getByRole("button", { name: /^Record/ }).first().click();
+  await expect(page.getByRole("dialog", { name: "Camera" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "Camera" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Use a text card" }).click();
+  await page.getByRole("button", { name: /^Shot 2, empty/ }).click();
+  await page.getByRole("button", { name: "Use a text card" }).click();
+  await page.getByRole("button", { name: /^Shot 1, ready/ }).click();
+
+  // Escape on the win screen stays put, and the arc is not awarded twice.
+  await page.getByRole("button", { name: "Cut it", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Filming done" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
+  await skipTo(page, "Cut");
+
+  // Replacing the second shot opens the second shot.
+  const tool = (name: string) => page.getByRole("radio", { name }).or(page.getByRole("button", { name, exact: true })).first();
+  await page.getByRole("button", { name: /^Shot 2,/ }).click();
+  await tool("Shot").click();
+  await page.getByRole("button", { name: /this shot|film/i }).last().click();
+  await expect(page.getByRole("region", { name: "Shot 2" })).toBeVisible();
+  await skipTo(page, "Cut");
+  await skipTo(page, "Finish");
+  await make(page);
+  await expect(page.getByRole("button", { name: "Download MP4" })).toBeVisible();
+
+  // A changed reel never offers the old file.
+  await page.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /^Write/ }).click();
+  await lines.nth(0).fill("The first card, changed.");
+  await page.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /^Finish/ }).click();
+  await expect(page.getByRole("button", { name: "Make the video" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download MP4" })).toHaveCount(0);
+});
+
+test("a failed save says so and keeps the footage already stored", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Line 1", exact: true }).fill("Keep me safe.");
+  await goTo(page, "Film");
+  await upload(page, fixture("portrait.mp4"));
+  await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Saved on this device")).toBeAttached();
+  const stored = () =>
+    page.evaluate(async () => {
+      const [info] = await indexedDB.databases();
+      const db = await new Promise<IDBDatabase>((done, fail) => {
+        const open = indexedDB.open(info.name ?? "");
+        open.onsuccess = () => done(open.result);
+        open.onerror = () => fail(open.error);
+      });
+      const all = await new Promise<{ id: string }[]>((done) => {
+        const get = db.transaction("clips").objectStore("clips").getAll();
+        get.onsuccess = () => done(get.result as { id: string }[]);
+      });
+      db.close();
+      return all.map((c) => c.id);
+    });
+  const before = await stored();
+  expect(before).toHaveLength(1);
+
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+      if (this.name === "clips") throw new DOMException("full", "QuotaExceededError");
+      return put.apply(this, args);
+    };
+  });
+  await upload(page, fixture("landscape.mov"));
+  await expect(page.getByText(/save/i).filter({ hasText: /n’t|not|failed/i }).first()).toBeVisible({ timeout: 30_000 });
+  expect(await stored()).toEqual(before);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible();
+});
+
+test("an emptied script stays empty after a reload", async ({ page }) => {
+  await page.goto("/");
+  const line = page.getByRole("textbox", { name: "Line 1", exact: true });
+  await line.fill("Delete me later.");
+  await expect(page.getByText("Saved on this device")).toBeAttached();
+  await page.waitForTimeout(700);
+  await line.fill("");
+  await page.waitForTimeout(700);
+  await page.reload();
+  await expect(line).toHaveValue("");
 });

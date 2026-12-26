@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignTokens, findSpeech, paginate, retime, snapToSpeech, spread, tokenize, withScriptSpelling } from "./captions";
+import { alignTokens, findSpeech, paginate, retime, snapToSpeech, spread, tokenize, withScriptSpelling, wordsWithin } from "./captions";
 import type { Word } from "./types";
 
 const say = (text: string, start = 0, step = 0.4): Word[] =>
@@ -123,5 +123,12 @@ describe("paginate", () => {
     expect(pages.at(-1)?.words).toHaveLength(1);
     expect(pages.flatMap((p) => p.words)).toEqual(words);
     pages.forEach((p, i) => expect(p.end).toBeLessThanOrEqual(pages[i + 1]?.start ?? Infinity));
+  });
+});
+
+describe("wordsWithin", () => {
+  it("drops words trimmed off either end and keeps ones partly heard", () => {
+    const words = ["one", "two", "three", "four"].map((text, i) => ({ text, start: i * 0.5, end: i * 0.5 + 0.4 }));
+    expect(wordsWithin(words, 0.45, 1.2).map((w) => w.text)).toEqual(["two", "three"]);
   });
 });

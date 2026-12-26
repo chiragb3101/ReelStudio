@@ -247,6 +247,11 @@ export interface CaptionPage {
 }
 
 /** Group words into the few-at-a-time chunks shown on screen. */
+/** Words heard inside a stretch of the clip. What the editor lists and the reel shows. */
+export function wordsWithin(words: readonly Word[], start: number, end: number): Word[] {
+  return words.filter((w) => w.start < end - 0.05 && w.end > start + 0.05);
+}
+
 export function paginate(words: readonly Word[], maxWords = 4, maxChars = 18): CaptionPage[] {
   const pages: CaptionPage[] = [];
   let current: Word[] = [];

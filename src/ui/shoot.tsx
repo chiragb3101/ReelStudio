@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LANGUAGES, type ListenProgress } from "@/core/listen";
-import { newShot } from "@/core/project";
+import { isFilmed, newShot } from "@/core/project";
 import type { Clip, Shot } from "@/core/types";
 import { useStudio } from "@/state/studio";
 import {
@@ -149,13 +149,15 @@ function OneTake({ disabled, onBusy }: { disabled: boolean; onBusy: (busy: boole
 }
 
 export function ShootStep() {
-  const { project, clips, timeline, update, updateShot, attachClip, removeClip, peek } =
+  const { project, clips, timeline, update, updateShot, attachClip, removeClip, peek, importing, focusShot, setFocusShot } =
     useStudio();
   const { cheer, advance: moveOn } = useRewards();
   const list = project.shots;
   const [activeId, select] = useState(
-    () => list.find((s) => !s.line && !s.clipId)?.id ?? list.find((s) => !s.clipId && !s.card)?.id,
+    () => list.find((s) => s.id === focusShot)?.id ?? list.find((s) => !s.line && !s.clipId)?.id ?? list.find((s) => !s.clipId && !s.card)?.id,
   );
+  // Opened on that shot once; next time, start from what is missing.
+  useEffect(() => () => setFocusShot(null), [setFocusShot]);
   const active = list.find((s) => s.id === activeId) ?? list[0];
   const [camera, setCamera] = useState(false);
   const [replay, setReplay] = useState(false);
@@ -168,15 +170,14 @@ export function ShootStep() {
   const errorText = useErrorText();
   const preview = active?.clipId ? clips.get(active.clipId) : undefined;
 
-  const isFull = (s: Shot) => !!s.clipId || (s.card && !!s.line.trim());
   function nextEmpty(from: string) {
     const shots = peek().shots;
     const i = shots.findIndex((s) => s.id === from);
-    return [...shots.slice(i + 1), ...shots.slice(0, i)].find((s) => !isFull(s) && jobs[s.id] !== "busy");
+    return [...shots.slice(i + 1), ...shots.slice(0, i)].find((s) => !isFilmed(s) && jobs[s.id] !== "busy");
   }
   function applaud() {
     const { shots } = peek();
-    const full = shots.filter(isFull).length;
+    const full = shots.filter(isFilmed).length;
     cheer(full === shots.length ? "All shots filmed" : `${full} of ${shots.length} shots filmed`);
   }
   function pick(s: Shot) {
@@ -223,7 +224,7 @@ export function ShootStep() {
   }
   if (!active) return null;
   const n = list.indexOf(active) + 1;
-  const full = list.filter(isFull).length;
+  const full = list.filter(isFilmed).length;
   const busy = jobs[active.id] === "busy";
   const card = active.card && !!active.line.trim();
   const all = full === list.length;
@@ -245,7 +246,7 @@ export function ShootStep() {
           {all
             ? "Every shot is in. On to the edit."
             : full
-              ? `${full} down, ${list.length - full} to go.`
+              ? `${full} down, ${list.length - full} to go to close this arc.`
               : "One line at a time. Retake it as often as you like."}
         </StepHead>
       </div>
@@ -256,7 +257,7 @@ export function ShootStep() {
       >
         {list.map((s, i) => {
           const clip = s.clipId ? clips.get(s.clipId) : undefined;
-          const filled = isFull(s);
+          const filled = isFilmed(s);
           return (
             <li key={s.id} className="shrink-0">
               <button
@@ -378,6 +379,20 @@ export function ShootStep() {
                 </div>
               )}
               <div className="mt-2 flex justify-center gap-1">
+                {!preview && !card && list.length > 1 && (
+                  <Button
+                    variant="quiet"
+                    onClick={() => {
+                      if (active.line.trim() && !window.confirm("Delete this line from your script?")) return;
+                      const next = nextEmpty(active.id);
+                      update({ shots: peek().shots.filter((s) => s.id !== active.id) });
+                      if (next && next.id !== active.id) select(next.id);
+                    }}
+                  >
+                    <Icon name="trash" />
+                    Delete shot
+                  </Button>
+                )}
                 {preview ? (
                   <Button
                     variant="quiet"
@@ -409,7 +424,7 @@ export function ShootStep() {
           )}
         </div>
         {!all && full > 0 && (
-          <p className="mt-1 text-center text-sm text-soft">Empty shots are left out of the reel.</p>
+          <p className="mt-1 text-center text-sm text-soft">Move on whenever you like. Empty shots are left out of the reel.</p>
         )}
         <OneTake onBusy={setListening} disabled={Object.values(jobs).includes("busy")} />
         {timeline.frames > 0 && (
@@ -417,7 +432,7 @@ export function ShootStep() {
             <Button
               variant={all ? "primary" : "dark"}
               size="lg"
-              disabled={listening}
+              disabled={listening || importing}
               onClick={() => moveOn("cut")}
             >
               Cut it <Icon name="arrow" />

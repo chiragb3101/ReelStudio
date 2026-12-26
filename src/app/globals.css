@@ -34,7 +34,8 @@
   }
   @keyframes toast {
     0% {
-      transform: translate(-50%, -140%);
+      transform: translate(-50%, 60px);
+      opacity: 0;
     }
     14%,
     86% {
@@ -42,7 +43,7 @@
       opacity: 1;
     }
     100% {
-      transform: translate(-50%, -30%);
+      transform: translate(-50%, 16px);
       opacity: 0;
     }
   }
@@ -67,6 +68,9 @@
     opacity: 0;
   }
 }
+
+/* Small phones, and any phone with its keyboard up: nothing may float over the controls. */
+@custom-variant short (@media (max-height: 700px) and (max-width: 767px));
 
 @layer base {
   html {
@@ -211,6 +215,13 @@
       margin: 0;
       background: linear-gradient(#fff0, #fff 22px);
       padding: 24px 16px calc(18px + env(safe-area-inset-bottom));
+    }
+  }
+  @media (max-height: 700px) and (max-width: 767px) {
+    .action-bar {
+      position: static;
+      background: none;
+      padding: 20px 0 calc(4px + env(safe-area-inset-bottom));
     }
   }
   .ring-draw {

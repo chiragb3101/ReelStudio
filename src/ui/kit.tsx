@@ -95,6 +95,27 @@ export function IconButton({
     />
   );
 }
+const guards: (() => void)[] = [];
+
+/** While mounted, the browser's Back button calls this instead of changing step. */
+export function useBackGuard(onBack: () => void) {
+  const latest = useRef(onBack);
+  useEffect(() => {
+    latest.current = onBack;
+  });
+  useEffect(() => {
+    const guard = () => latest.current();
+    guards.push(guard);
+    return () => void guards.splice(guards.indexOf(guard), 1);
+  }, []);
+}
+/** Runs the topmost guard. False when nothing is in the way. */
+export function guardBack(): boolean {
+  const top = guards.at(-1);
+  top?.();
+  return !!top;
+}
+
 type ContentProps = { children?: ReactNode };
 
 /** The yellow part of a step: its name, a word on where you stand, and how far along you are. */
@@ -166,7 +187,7 @@ export function ActionBar({ children }: ContentProps) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div className="h-[var(--bar-height,96px)] shrink-0 md:contents">
+    <div className="h-[var(--bar-height,96px)] shrink-0 short:h-auto md:contents">
       <div ref={bar} className="action-bar">
         {children}
       </div>
@@ -269,14 +290,22 @@ export function Dialog({
   title,
   children,
 }: ContentProps & { open: boolean; onClose: () => void; title: string }) {
+  return open ? (
+    <OpenDialog onClose={onClose} title={title}>
+      {children}
+    </OpenDialog>
+  ) : null;
+}
+function OpenDialog({ onClose, title, children }: ContentProps & { onClose: () => void; title: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  useBackGuard(onClose);
   useEffect(() => {
     const dialog = ref.current;
-    if (!open || !dialog) return;
+    if (!dialog) return;
     dialog.showModal();
     return () => dialog.close();
-  }, [open]);
+  }, []);
   return (
     <dialog
       ref={ref}
@@ -295,7 +324,7 @@ export function Dialog({
           <Icon name="close" />
         </IconButton>
       </div>
-      {open && children}
+      {children}
     </dialog>
   );
 }

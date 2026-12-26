@@ -43,13 +43,14 @@ const size = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(bytes < 10 * 1024
 type Job = { state: "idle" } | { state: "working"; fraction: number; left: number | null } | { state: "failed"; message: string };
 
 function useExport() {
-  const { project, clips } = useStudio();
+  const { project, clips, peek } = useStudio();
   const { premiere } = useRewards();
   const key = exportKey(project);
   const [job, setJob] = useState<Job>({ state: "idle" });
-  const [result, setResult] = useState<ExportResult | null>(() =>
-    lastExport?.key === key ? lastExport.result : null,
-  );
+  const [made, setMade] = useState(lastExport);
+  // Checked on every render: a file from before the last change must never be offered.
+  const result = made?.key === key ? made.result : null;
+  const video = useRef<HTMLVideoElement>(null);
   const abort = useRef<AbortController | null>(null);
   const errorText = useErrorText();
   useEffect(() => () => abort.current?.abort(), []);
@@ -87,21 +88,29 @@ function useExport() {
           });
         },
       });
+      control.signal.throwIfAborted();
       lastExport = { key, result: done };
-      setResult(done);
+      setMade(lastExport);
       setJob({ state: "idle" });
-      premiere();
+      if (exportKey(peek()) === key) premiere(done.blob, () => void video.current?.play().catch(() => undefined));
     } catch (e) {
       setJob(control.signal.aborted ? { state: "idle" } : { state: "failed", message: errorText(e) });
     } finally {
       void lock?.release().catch(() => undefined);
     }
   };
-  return { job, result, start, cancel: () => abort.current?.abort() };
+  return { job, result, video, start, cancel: () => abort.current?.abort() };
 }
 
-function Finished({ result, name }: { result: ExportResult; name: string }) {
-  const video = useRef<HTMLVideoElement>(null);
+function Finished({
+  result,
+  name,
+  video,
+}: {
+  result: ExportResult;
+  name: string;
+  video: React.RefObject<HTMLVideoElement | null>;
+}) {
   const [shareError, setShareError] = useState("");
   const [file] = useState(() => new File([result.blob], name, { type: "video/mp4" }));
   const canShare =
@@ -112,12 +121,12 @@ function Finished({ result, name }: { result: ExportResult; name: string }) {
     const el = video.current;
     if (!el) return;
     const url = URL.createObjectURL(result.blob);
-    el.src = url;
+    el.setAttribute("src", url);
     return () => {
       el.removeAttribute("src");
       URL.revokeObjectURL(url);
     };
-  }, [result]);
+  }, [result, video]);
   return (
     <div className="grid gap-3">
       <video ref={video} controls playsInline className="mx-auto aspect-9/16 max-h-[52dvh] rounded-3xl bg-stage shadow-[0_10px_30px_#17150f40] md:max-h-none md:w-full md:rounded-[36px]" />
@@ -277,7 +286,9 @@ function CoverEditor() {
 }
 
 function PostEditor() {
-  const { project, ai, update } = useStudio();
+  const { project, ai, update, peek } = useStudio();
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [before, setBefore] = useState<{ text: string | null } | null>(null);
@@ -287,14 +298,17 @@ function PostEditor() {
   const script = project.shots.map((s) => s.line.trim().slice(0, 600)).filter(Boolean).slice(0, 20);
 
   const write = async () => {
+    const control = new AbortController();
+    request.current = control;
     setBusy(true);
     setNote(null);
     try {
-      const { text: written } = await askAi({ task: "post", script, tone: project.tone });
+      const { text: written } = await askAi({ task: "post", script, tone: project.tone }, control.signal);
+      if (control.signal.aborted || peek().id !== project.id) return;
       setBefore({ text: project.postText });
       update({ postText: written });
     } catch (e) {
-      setNote({ tone: "error", text: errorText(e) });
+      if (!control.signal.aborted) setNote({ tone: "error", text: errorText(e) });
     } finally {
       setBusy(false);
     }
@@ -319,6 +333,7 @@ function PostEditor() {
         <textarea
           ref={field}
           rows={8}
+          readOnly={busy}
           value={text}
           placeholder="What should people read under the video?"
           onChange={(e) => update({ postText: e.target.value })}
@@ -397,8 +412,9 @@ function Making({ fraction, left }: { fraction: number; left: number | null }) {
 }
 
 export function FinishStep() {
-  const { project, timeline, setStep, startProject } = useStudio();
-  const { job, result, start, cancel } = useExport();
+  const { project, timeline, setStep, startProject, importing } = useStudio();
+  const { job, result, video, start, cancel } = useExport();
+  const wins = project.wins ?? [];
   const tooLong = timeline.seconds > MAX_REEL_SECONDS;
 
   if (!timeline.segments.length) {
@@ -424,7 +440,7 @@ export function FinishStep() {
         </StepHead>
         <section aria-label="Your video">
           {result ? (
-            <Finished result={result} name={fileName(project, ".mp4")} />
+            <Finished key={result.blob.size} result={result} video={video} name={fileName(project, ".mp4")} />
           ) : (
             <div className="grid justify-items-center gap-5 rounded-[32px] bg-white p-6 text-center">
               {job.state === "working" ? (
@@ -436,16 +452,16 @@ export function FinishStep() {
                 </>
               ) : (
                 <>
-                  <Ring done={project.wins ?? []} className="size-32">
-                    <span className="font-display text-3xl font-black tabular-nums">{project.wins?.length ?? 0}/4</span>
+                  <Ring done={wins} className="size-32">
+                    <span className="font-display text-3xl font-black tabular-nums">{wins.length}/4</span>
                   </Ring>
                   <div>
-                    <p className="font-display text-3xl leading-tight font-extrabold">One step left</p>
+                    <p className="font-display text-3xl leading-tight font-extrabold">{wins.includes("finish") ? "Make the new version" : wins.length === 3 ? "One step left" : "Ready when you are"}</p>
                     <p className="mt-2 text-soft">
                       {timecode(timeline.seconds)} · {FRAME_W}×{FRAME_H}. Made on this device, nothing is uploaded.
                     </p>
                   </div>
-                  <Button variant="primary" size="lg" className="w-full" disabled={tooLong} onClick={() => void start()}>
+                  <Button variant="primary" size="lg" className="w-full" disabled={tooLong || importing} onClick={() => void start()}>
                     Make the video
                   </Button>
                 </>
@@ -464,7 +480,7 @@ export function FinishStep() {
         <CoverEditor />
         <PostEditor />
         {result && (
-          <Button size="lg" onClick={startProject}>
+          <Button size="lg" onClick={() => void startProject()}>
             <Icon name="plus" />
             Make another reel
           </Button>

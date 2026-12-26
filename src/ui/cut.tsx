@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { retime } from "@/core/captions";
+import { retime, wordsWithin } from "@/core/captions";
 import { captionByHand, LANGUAGES } from "@/core/listen";
 import type { Segment } from "@/core/timeline";
 import { FPS, MAX_REEL_SECONDS, type CaptionLook, type Shot, type Word } from "@/core/types";
@@ -99,11 +99,9 @@ function Filmstrip({
   );
 }
 
-const inTrim = (w: Word, s: Shot) => w.start < s.trimEnd - 0.05 && w.end > s.trimStart + 0.05;
-
 function CaptionText({ shot }: { shot: Shot }) {
   const { clips, updateShot } = useStudio();
-  const shown = shot.captions?.words.filter((w) => inTrim(w, shot)) ?? [];
+  const shown = wordsWithin(shot.captions?.words ?? [], shot.trimStart, shot.trimEnd);
   const text = shown.map((w) => w.text).join(" ");
   // While typing, keep re-timing from the words as they were, so edits do not compound.
   const [draft, setDraft] = useState<{ text: string; base: Word[] } | null>(null);
@@ -114,7 +112,9 @@ function CaptionText({ shot }: { shot: Shot }) {
     setDraft({ text: next, base });
     if (base.length) {
       updateShot(shot.id, (s) => {
-        const outside = (s.captions?.words ?? []).filter((w) => !inTrim(w, s));
+        const all = s.captions?.words ?? [];
+        const inside = wordsWithin(all, s.trimStart, s.trimEnd);
+        const outside = all.filter((w) => !inside.includes(w));
         const words = [
           ...outside.filter((w) => w.end <= s.trimStart + 0.05),
           ...retime(base, next),
@@ -146,16 +146,39 @@ function CaptionText({ shot }: { shot: Shot }) {
 
 type Tool = "words" | "trim" | "shot";
 
+/** Keeps an emptied card in the reel while it is being retyped. */
+function CardText({ shot }: { shot: Shot }) {
+  const { updateShot } = useStudio();
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className="block text-sm font-semibold">
+      Text on the card
+      <textarea
+        rows={3}
+        value={draft ?? shot.line}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          if (e.target.value.trim()) updateShot(shot.id, { line: e.target.value });
+        }}
+        onBlur={() => setDraft(null)}
+        className="field mt-2 resize-none"
+      />
+    </label>
+  );
+}
+
 function ShotPanel({
   tool,
   shot,
   onTrim,
+  onMove,
 }: {
+  onMove: () => void;
   tool: Tool;
   shot: Shot;
   onTrim: (edge: "start" | "end") => void;
 }) {
-  const { clips, project, update, updateShot, setStep } = useStudio();
+  const { clips, project, update, updateShot, setStep, setFocusShot } = useStudio();
   const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
   const at = project.shots.findIndex((s) => s.id === shot.id);
   const filmed = (s: Shot) => (s.clipId && clips.has(s.clipId)) || s.card;
@@ -167,6 +190,7 @@ function ShotPanel({
     const shots = [...project.shots];
     const [moved] = shots.splice(at, 1);
     shots.splice(to, 0, moved);
+    onMove();
     update({ shots });
   };
   const others = project.shots.filter(filmed);
@@ -177,15 +201,7 @@ function ShotPanel({
     return clip ? (
       <CaptionText shot={shot} />
     ) : (
-      <label className="block text-sm font-semibold">
-        Text on the card
-        <textarea
-          rows={3}
-          value={shot.line}
-          onChange={(e) => updateShot(shot.id, { line: e.target.value })}
-          className="field mt-2 resize-none"
-        />
-      </label>
+      <CardText shot={shot} />
     );
   if (tool === "trim")
     return clip ? (
@@ -237,7 +253,12 @@ function ShotPanel({
           <Icon name="arrow" />
         </Button>
       </div>
-      <Button onClick={() => setStep("shoot")}>
+      <Button
+        onClick={() => {
+          setFocusShot(shot.id);
+          setStep("shoot");
+        }}
+      >
         <Icon name="camera" />
         {clip ? "Film or replace this shot" : "Film this instead"}
       </Button>
@@ -332,7 +353,7 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
 }
 
 export function CutStep() {
-  const { project, clips, timeline, setStep } = useStudio();
+  const { project, clips, timeline, setStep, update } = useStudio();
   const { cheer, advance } = useRewards();
   const [tool, setTool] = useState<Tool | "style">("words");
   const playback = usePlayback();
@@ -343,7 +364,7 @@ export function CutStep() {
     (p) => segments.find((s) => p.frame >= s.startFrame && p.frame < s.startFrame + s.frames)?.shot.id,
   );
   const selected = segments.find((s) => s.shot.id === atPlayhead) ?? segments[0];
-  const [seen, setSeen] = useState<readonly string[]>([]);
+  const seen = project.checked ?? [];
   const current = useRef<Segment | undefined>(undefined);
   // A shot counts as checked once it has been played past its middle.
   useEffect(
@@ -353,15 +374,15 @@ export function CutStep() {
         const s = segments.find((x) => frame >= x.startFrame && frame < x.startFrame + x.frames);
         if (!playing || !s || frame < s.startFrame + s.frames / 2 || current.current === s) return;
         current.current = s;
-        setSeen((ids) => (ids.includes(s.shot.id) ? ids : [...ids, s.shot.id]));
+        update(({ checked: ids = [] }) => (ids.includes(s.shot.id) ? {} : { checked: [...ids, s.shot.id] }));
       });
       return () => void stop();
     },
-    [playback, segments],
+    [playback, segments, update],
   );
   const checked = segments.filter((s) => seen.includes(s.shot.id)).length;
   const watched = segments.length > 0 && checked === segments.length;
-  const cheered = useRef(false);
+  const cheered = useRef(watched);
   useEffect(() => {
     if (!watched || cheered.current) return;
     cheered.current = true;
@@ -399,7 +420,16 @@ export function CutStep() {
         (!s.captions || s.captions.source === "estimated"),
     );
   const left = project.shots.filter((s) => s.line.trim() && !segments.some((x) => x.shot.id === s.id)).length;
-  const listen = () => void run(() => true);
+  const byHand = (s: Shot) => s.captions?.source === "edited";
+  const listen = () => void run((s) => !byHand(s));
+  /** Asked for outright: may redo hand-made captions too, once that is confirmed. */
+  const listenAgain = () => {
+    const redo =
+      project.shots.some(byHand) &&
+      window.confirm("Replace the captions you corrected by hand too? Cancel keeps them.");
+    void run((s) => redo || !byHand(s));
+  };
+  const wordless = project.shots.some((s) => s.clipId && clips.get(s.clipId)?.hasAudio && !s.captions?.words.length);
 
   if (!selected) {
     return (
@@ -424,7 +454,7 @@ export function CutStep() {
             compact
             meter={{ value: checked / segments.length, label: `${checked} of ${segments.length} checked` }}
           >
-            {watched ? "You’ve seen every shot. Happy with it?" : "It’s already joined up. Press play and check each shot."}
+            {watched ? "You’ve seen every shot. Happy with it?" : "It’s already joined up. Watch each shot to close this arc."}
           </StepHead>
         </div>
         <div className="flex min-w-0 grow flex-col">
@@ -454,12 +484,13 @@ export function CutStep() {
             />
             <div className="mt-4">
               {tool === "style" ? (
-                <LookPanel busy={status.state === "working"} onListen={listen} />
+                <LookPanel busy={status.state === "working"} onListen={listenAgain} />
               ) : (
                 <ShotPanel
                   key={selected.shot.id}
                   tool={tool}
                   shot={selected.shot}
+                  onMove={() => (pending.current = { id: selected.shot.id, edge: "start" })}
                   onTrim={(edge) => (pending.current = { id: selected.shot.id, edge })}
                 />
               )}
@@ -480,7 +511,9 @@ export function CutStep() {
               )}
               {status.state === "failed" && (
                 <Notice tone="error" action={<Button className="bg-white!" onClick={listen}>Try again</Button>}>
-                  Captions couldn’t be matched to your voice. They’re timed by estimate and still work.
+                  {wordless
+                    ? "We couldn’t listen to your video. Try again, or type the captions under Words."
+                    : "Captions couldn’t be matched to your voice. They’re timed by estimate and still work."}
                 </Notice>
               )}
               {status.state === "idle" && rough && tool === "words" && (

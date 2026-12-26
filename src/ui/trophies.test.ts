@@ -23,6 +23,7 @@ describe("trophies", () => {
     vi.stubGlobal("localStorage", undefined);
     expect(finishedReels()).toEqual([]);
     expect(addFinished("a")).toBe(1);
+    expect(finishedReels()).toEqual(["a"]);
   });
 
   it("always has a next milestone", () => {

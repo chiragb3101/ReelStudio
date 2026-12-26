@@ -2,7 +2,12 @@
 const FINISHED = "reelstudio-finished";
 const QUIET = "reelstudio-quiet";
 
+/** Holds what storage would not take, so this visit at least stays consistent. */
+const unsaved = new Map<string, string>();
+
 function read(key: string): string | null {
+  const kept = unsaved.get(key);
+  if (kept !== undefined) return kept;
   try {
     return localStorage.getItem(key);
   } catch {
@@ -12,8 +17,9 @@ function read(key: string): string | null {
 function write(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
+    unsaved.delete(key);
   } catch {
-    // Storage blocked: the celebration still happens, it just is not remembered.
+    unsaved.set(key, value);
   }
 }
 
