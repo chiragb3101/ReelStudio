@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { askChallenge, copyVoice, deleteVoice, keepVoice, myVoice } from "@/core/ai";
-import { CONSENT, type Challenge } from "@/core/ai-contract";
+import { CONSENT, PASSAGE, type Challenge } from "@/core/ai-contract";
 import { clipSound, estimateCaptions } from "@/core/listen";
 import { importRecording, UserError } from "@/core/media";
 import { trimToSpeech } from "@/core/timeline";
@@ -203,7 +203,12 @@ export function PickVoice({ onPick, close }: { onPick: (voice: MadeVoice) => voi
           icon="mic"
           label={mine ? "My voice" : "Copy my voice"}
           detail={mine ? "Your own copy" : "Read for a minute, once"}
-          onClick={() => (mine ? onPick("mine") : setCopying(true))}
+          onClick={() => {
+            // A copy may have finished after its screen was closed.
+            const now = myVoice();
+            if (now) onPick("mine");
+            else setCopying(true);
+          }}
         />
       )}
       {ai && VOICES.map((v) => <Row key={v} icon="play" label={VOICE_NAMES[v]} onClick={() => onPick(v)} />)}
@@ -232,9 +237,6 @@ export function PickVoice({ onPick, close }: { onPick: (voice: MadeVoice) => voi
   );
 }
 
-const PASSAGE =
-  "I talk to people every day, and most of what I say comes out without a plan. Some days I am quick and certain. Other days I slow down, take a breath, and look for the right word. This is how I sound when I explain something I care about. I start with the simple part, I give an example, and then I get to the point. If it matters, I say it twice. If it is funny, you can usually hear that too. That is my voice, and now you know it.";
-
 /** Copies the person's own voice, after they say aloud that they agree. */
 function CopyVoice({ onDone, close }: { onDone: () => void; close: () => void }) {
   const recorder = useRecorder();
@@ -255,13 +257,19 @@ function CopyVoice({ onDone, close }: { onDone: () => void; close: () => void })
   const short = !!take && seconds < 20;
   async function copy() {
     if (!take || !read || !abort.current) return;
+    const { signal } = abort.current;
     setBusy(true);
     setError("");
     try {
-      keepVoice(await copyVoice(take, read, abort.current.signal));
-      onDone();
+      // Seen through even if this is closed meanwhile, or the copy could never be deleted from here.
+      const voice = await copyVoice(take, read);
+      if (!keepVoice(voice)) {
+        await deleteVoice(voice);
+        throw new UserError("This browser won’t store anything, so your voice copy was deleted again. Record your lines instead.");
+      }
+      if (!signal.aborted) onDone();
     } catch (e) {
-      if (abort.current.signal.aborted) return;
+      if (signal.aborted) return;
       setError(errorText(e));
       setBusy(false);
     }

@@ -5,7 +5,7 @@ import { normal, tokenize, withScriptSpelling } from "@/core/captions";
 import { tidyGraphic } from "@/core/graphics";
 import { estimateCaptions } from "@/core/listen";
 import { importPicture, importVoice, UserError } from "@/core/media";
-import { isFilmed, needsVoice, newBrief, newId, plainWords, relined, voiceOf } from "@/core/project";
+import { isFilmed, needsVoice, newBrief, newId, ownTakes, plainWords, relined, voiceOf } from "@/core/project";
 import type { Asset, Clip, Graphic, MadeVoice, Project, Shot } from "@/core/types";
 import { shows, useStudio, type Studio } from "./studio";
 
@@ -64,6 +64,35 @@ function dress(shot: Shot, made: Planned, assets: Asset[], clips: ReadonlyMap<st
   return { ...next, asset: asset.id, ...(clip && !shot.clipId && !shot.picture ? shows(clip, !!asset.speaks) : {}) };
 }
 
+/** What the person added when asked is always in the reel, even if the plan forgot it. Changes both lists. */
+export function place(shots: Shot[], assets: Asset[], asked: readonly Asset[], clips: ReadonlyMap<string, Clip>) {
+  for (const asset of asked) {
+    const clip = asset.clipId ? clips.get(asset.clipId) : undefined;
+    if (!clip || shots.some((s) => s.asset === asset.id)) continue;
+    const free = (s: Shot) => !!s.line.trim() && !s.clipId && !s.voice && !s.picture;
+    // A wish of the plan's own for something to show, or else the free shot nearest the middle.
+    const invented = shots.findIndex((s) => free(s) && s.role === "asset" && !asked.some((a) => a.id === s.asset));
+    const middle = (shots.length - 1) / 2;
+    const spare = shots
+      .map((s, i) => ({ s, i }))
+      .filter(({ s, i }) => i > 0 && free(s) && s.role !== "asset")
+      .sort((a, b) => Math.abs(a.i - middle) - Math.abs(b.i - middle))[0]?.i;
+    const i = invented >= 0 ? invented : spare;
+    if (i === undefined) continue;
+    const old = assets.findIndex((a) => a.id === shots[i].asset);
+    if (old >= 0) assets.splice(old, 1);
+    const { graphic } = shots[i];
+    shots[i] = {
+      ...shots[i],
+      role: "asset",
+      asset: asset.id,
+      direction: asset.name,
+      graphic: graphic?.kind === "words" ? null : graphic,
+      ...shows(clip, !!asset.speaks),
+    };
+  }
+}
+
 function checked(p: Project) {
   const lines = p.shots.filter((s) => s.line.trim());
   if (lines.length > 20) throw new UserError("That's more than 20 lines. Remove some, then try again.");
@@ -119,8 +148,18 @@ async function script(studio: Studio, ask: string, signal: AbortSignal) {
   );
   signal.throwIfAborted();
   if (!studio.isOpen(before.id)) return;
+  const now = studio.peek();
+  const shots = [
+    ...relined(now.shots.filter((s) => s.line.trim()), made.lines),
+    ...now.shots.filter((s) => !s.line.trim() && s.clipId),
+  ];
+  const kept = new Set(ownTakes({ ...now, shots }));
+  const lost = ownTakes(now).filter((take) => !kept.has(take)).length;
+  if (lost && !window.confirm(`This change drops ${lost === 1 ? "a line" : `${lost} lines`} you already recorded. Delete ${lost === 1 ? "that take" : "those takes"}?`)) {
+    throw new UserError("Nothing changed. Your takes are safe.");
+  }
   studio.update((p) => ({
-    shots: [...relined(p.shots.filter((s) => s.line.trim()), made.lines), ...p.shots.filter((s) => !s.line.trim() && s.clipId)],
+    shots,
     brief: {
       ...(p.brief ?? newBrief()),
       chat: [
@@ -152,6 +191,8 @@ async function plan(studio: Studio, signal: AbortSignal) {
         const shot = made.shots[i];
         return !shot || s.planned === s.line || s.line !== lines[i].line ? s : dress(s, shot, assets, studio.clips);
       });
+    // Later on, an unused one may have been taken out on purpose.
+    if (!p.shots.some((s) => s.planned)) place(shots, assets, brief.assets, studio.clips);
     return {
       shots,
       brief: { ...brief, assets },
@@ -220,7 +261,7 @@ async function furnish(studio: Studio, signal: AbortSignal, onProgress: (m: Maki
   const { shots, ...project } = studio.peek();
   const by = voiceOf({ ...project, shots });
   const jobs = [
-    ...shots.filter((s) => (!fill || fill.has(s.id)) && needsVoice(s, by)).map((s) => () => speak(studio, s, signal)),
+    ...shots.filter((s) => (!fill || fill.has(s.id)) && s.voice?.by !== "me" && needsVoice(s, by)).map((s) => () => speak(studio, s, signal)),
     ...shots
       .filter((s) => (s.role ? fill?.has(s.id) : !fill) && !s.clipId && !s.picture && s.pictureIdea)
       .map((s) => () => draw(studio, s, signal)),

@@ -37,7 +37,8 @@ You pay for what visitors generate, so:
 
 Add an [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key as `ELEVENLABS_API_KEY`, on a plan that includes instant voice cloning, and people can have unsaid lines read in their own voice. Without it the option is hidden.
 
-- They read aloud a consent sentence and five fresh words. The server checks both before copying anything, so a recording of somebody else is refused.
+- They read aloud a consent sentence and five fresh words. The server checks that one person read that text, and little else, before copying anything.
+- ElevenLabs bills you by the letter. Set a credit limit on the key as well; `AI_CENTS_PER_DAY` counts an estimate.
 - The copy is kept in your ElevenLabs account, and only the device that made it can use or delete it.
 - An account holds a limited number of voices. When it is full, the oldest copy made here is deleted to make room; other voices are never touched. Its owner is asked to record again.
 

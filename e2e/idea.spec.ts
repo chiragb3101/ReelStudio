@@ -434,3 +434,41 @@ test("a copied voice reads the unsaid lines, and can be deleted", async ({ page 
   await expect(page.getByRole("button", { name: /^Shot 1, empty/ })).toBeVisible();
   expect(calls).toEqual(["GET", "POST"]);
 });
+
+test("a change in the chat never drops a take unasked, and a new number loses its old source", async ({ page }) => {
+  await standIn(page);
+  await draft(page);
+  await approve(page);
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("navigation").getByRole("button", { name: /Write/ }).click();
+  const first = page.getByRole("textbox", { name: "Line 1", exact: true });
+  const ask = page.getByRole("textbox", { name: "Ask for a change" });
+  const answerWith = async (yes: boolean) => {
+    const message = page.waitForEvent("dialog").then(async (d) => {
+      await (yes ? d.accept() : d.dismiss());
+      return d.message();
+    });
+    await ask.fill("open on the problem");
+    await page.getByRole("button", { name: "Send" }).click();
+    expect(await message).toContain("already recorded");
+  };
+  await answerWith(false);
+  await expect(page.getByText("Your takes are safe.")).toBeVisible();
+  await expect(first).toHaveValue(LINES[0].line);
+  await answerWith(true);
+  await expect(first).toHaveValue("My week used to vanish by Tuesday.");
+
+  await expect(page.getByRole("link", { name: /How long tasks take/ })).toBeVisible();
+  await page.getByRole("textbox", { name: "Line 3", exact: true }).fill("People guess task times wrong by 90 percent.");
+  await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(0);
+});
+
+test("a blank page leads back to the idea", async ({ page }) => {
+  await standIn(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "I have a video" }).click();
+  await page.getByRole("navigation").getByRole("button", { name: /Write/ }).click();
+  await page.getByRole("button", { name: "Start from an idea" }).click();
+  await expect(page.getByRole("textbox", { name: "Your idea" })).toBeVisible();
+});

@@ -121,3 +121,6 @@ export const copiedVoice = z.object({ id: z.string().min(1), sig: z.string().min
 export type CopiedVoice = z.infer<typeof copiedVoice>;
 
 export const CONSENT = "This is my own voice, and I agree to ReelStudio making a copy of it.";
+/** Read out after the consent, so there is enough of the voice to copy. */
+export const PASSAGE =
+  "I talk to people every day, and most of what I say comes out without a plan. Some days I am quick and certain. Other days I slow down, take a breath, and look for the right word. This is how I sound when I explain something I care about. I start with the simple part, I give an example, and then I get to the point. If it matters, I say it twice. If it is funny, you can usually hear that too. That is my voice, and now you know it.";

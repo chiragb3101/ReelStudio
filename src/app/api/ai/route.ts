@@ -1,5 +1,5 @@
 import { aiRequest, type AiRequest } from "@/core/ai-contract";
-import { CENTS, checkLimits } from "@/server/limits";
+import { checkLimits, costOf } from "@/server/limits";
 import { canCopyVoices, isCopy, NoSuchVoice } from "@/server/elevenlabs";
 import { answer, wrote } from "@/server/openrouter";
 import { readUpTo } from "@/server/read";
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
 
   let verdict;
   try {
-    verdict = await checkLimits(visitorOf(request), CENTS[data.task]);
+    verdict = await checkLimits(visitorOf(request), costOf(data));
   } catch (e) {
     // Fail closed: a broken limiter must not mean unlimited spending.
     console.error("rate limiter failed", e);

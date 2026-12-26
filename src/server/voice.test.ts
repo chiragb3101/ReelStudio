@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as askAi } from "@/app/api/ai/route";
 import { DELETE, GET, POST } from "@/app/api/voice/route";
-import { CONSENT, type Challenge, type CopiedVoice } from "@/core/ai-contract";
-import { agreed, wordsFrom } from "./elevenlabs";
+import { CONSENT, PASSAGE, type Challenge, type CopiedVoice } from "@/core/ai-contract";
+import { agreed, alone, wordsFrom } from "./elevenlabs";
 
 let visitor = 0;
 const headers = () => ({ origin: "https://reel.test", host: "reel.test", "x-real-ip": `voice${visitor}` });
@@ -142,6 +142,16 @@ describe("voice helpers", () => {
   it("forgives one misheard word, not the missing consent", () => {
     expect(agreed("This is my own voice and I agree to a copy. River, copper, window, lemon, guard in", "river copper window lemon garden")).toBe(true);
     expect(agreed("river copper window lemon garden", "river copper window lemon garden")).toBe(false);
+  });
+  it("turns down other speech after the consent, and a second speaker", () => {
+    const words = "river copper window lemon garden";
+    const read = `${CONSENT} Today's words are ${words}. ${PASSAGE}`;
+    expect(agreed(read, words)).toBe(true);
+    expect(agreed(`${read} ${PASSAGE}`, words)).toBe(false);
+    expect(agreed(`${CONSENT} ${words} ${"good evening everybody welcome back tonight ".repeat(5)}`, words)).toBe(false);
+    const by = (speaker_id: string, n: number) => Array.from({ length: n }, () => ({ type: "word", speaker_id }));
+    expect(alone([...by("a", 40), ...by("b", 1)])).toBe(true);
+    expect(alone([...by("a", 40), ...by("b", 30)])).toBe(false);
   });
   it("copes without timings", () => expect(wordsFrom(null)).toEqual([]));
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cues, tidyGraphic } from "./graphics";
-import { copyReel, isApproved, isFilmed, mediaOf, needsVoice, newBrief, newProject, newShot, relined } from "./project";
+import { copyReel, isApproved, isFilmed, mediaOf, needsVoice, newBrief, newProject, newShot, ownTakes, relined } from "./project";
 import type { Clip, Graphic, Word } from "./types";
 
 const say = (text: string): Word[] => text.split(" ").map((t, i) => ({ text: t, start: i * 0.4, end: i * 0.4 + 0.3 }));
@@ -94,5 +94,21 @@ describe("relined", () => {
   });
   it("treats a reworded line as the same shot", () => {
     expect(clipsOf(["One.", "Two, but better.", "Three."])).toEqual(["c0", "c1", "c2"]);
+  });
+  it("never puts a take under a line that says something else", () => {
+    expect(clipsOf(["Hello there.", "Two.", "Three."])).toEqual([null, "c1", "c2"]);
+    expect(relined([{ ...shots[0], clipId: null }], [{ line: "Hello there." }])[0].id).toBe(shots[0].id);
+  });
+});
+
+describe("ownTakes", () => {
+  it("counts footage and their own voice, not what was made or is kept in the brief", () => {
+    const voice = { clipId: "v", words: [], line: "One.", by: "me" as const };
+    const brief = { ...newBrief(), assets: [{ id: "a", name: "App", why: "", clipId: "shown" }] };
+    const shots = [
+      { ...newShot("One."), clipId: "take", voice },
+      { ...newShot("Two."), clipId: "shown", voice: { ...voice, clipId: "made", by: "sarah" as const } },
+    ];
+    expect(ownTakes({ shots, brief })).toEqual(["take", "v"]);
   });
 });

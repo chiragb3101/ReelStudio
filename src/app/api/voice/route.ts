@@ -41,11 +41,14 @@ export async function POST(request: Request) {
     return fail(503, "Copying a voice is unavailable right now. Record your lines instead.");
   }
   try {
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(55_000)]);
+    // Not stopped when the browser goes away: a copy made half-way would be nobody's to delete.
+    const signal = AbortSignal.timeout(55_000);
     if (!(await saidIt(recording, read.data, signal))) {
-      return fail(422, "We couldn't hear the first two sentences clearly. Read them out loud, exactly as written.");
+      return fail(422, "We couldn't match that to the text. Read it out loud by yourself, exactly as written.");
     }
-    return Response.json({ result: await copy(recording, signal) });
+    const voice = await copy(recording, signal);
+    if (request.signal.aborted) await forget(voice, AbortSignal.timeout(4_000));
+    return Response.json({ result: voice });
   } catch (e) {
     console.error(e);
     return fail(502, "Your voice couldn't be copied. Try again in a minute, or record your lines instead.");

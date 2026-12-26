@@ -36,11 +36,11 @@ export async function askAi<R extends AiRequest>(request: R, signal?: AbortSigna
 /** The words to read out before a voice may be copied. */
 export const askChallenge = (signal: AbortSignal): Promise<Challenge> => call("/api/voice", { signal }, challenge);
 
-export function copyVoice(recording: Blob, read: Challenge, signal: AbortSignal): Promise<CopiedVoice> {
+export function copyVoice(recording: Blob, read: Challenge): Promise<CopiedVoice> {
   const form = new FormData();
   form.set("recording", recording);
   form.set("challenge", JSON.stringify(read));
-  return call("/api/voice", { method: "POST", body: form, signal }, copiedVoice);
+  return call("/api/voice", { method: "POST", body: form }, copiedVoice);
 }
 
 const KEY = "reelstudio-voice";
@@ -54,12 +54,14 @@ export function myVoice(): CopiedVoice | null {
   }
 }
 
-export function keepVoice(voice: CopiedVoice | null) {
+/** Says whether it could be stored. */
+export function keepVoice(voice: CopiedVoice | null): boolean {
   try {
     if (voice) localStorage.setItem(KEY, JSON.stringify(voice));
     else localStorage.removeItem(KEY);
+    return true;
   } catch {
-    // Storage blocked: the copy has to be made again next time.
+    return false;
   }
 }
 

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LANGUAGES, type ListenProgress } from "@/core/listen";
 import { ANGLE_INFO } from "@/core/angles";
-import { hasScene, isFilmed, needsVoice, newShot, plainWords, voiceOf } from "@/core/project";
+import { hasScene, isFilmed, needsVoice, newShot, ownTakes, plainWords, voiceOf } from "@/core/project";
 import type { Clip, MadeVoice, Role, Shot } from "@/core/types";
 import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
@@ -301,7 +301,7 @@ export function ShootStep() {
   const wantsAsset = active.role === "asset" && !active.clipId && !active.picture;
   /** Something is on screen, and the line still has to be said over it. */
   const unsaid = !!active.role && !filled && !wantsAsset && (active.clipId ? !!active.voiceOver : hasScene(active));
-  const toRead = list.some((s) => s.role && needsVoice(s, voiceOf(project)));
+  const toRead = list.some((s) => s.role && s.voice?.by !== "me" && needsVoice(s, voiceOf(project)));
   const canVoice = ai || copiesVoices;
   const all = full === list.length;
   /** Picks a thing to do from the sheet, which gets out of the way first. */
@@ -520,10 +520,10 @@ export function ShootStep() {
             onClick={then(() => {
               updateShot(active.id, (s) => ({
                 role: "camera",
-                clipId: null,
+                // Footage they put here themselves is a take, and stays.
+                ...(ownTakes({ shots: [{ ...s, voice: null }], brief: project.brief }).length ? {} : { clipId: null, captions: null }),
                 picture: null,
                 framing: "fill",
-                captions: null,
                 voiceOver: false,
                 // Big lettering of the line is for a full screen, not for over a face.
                 graphic: s.graphic?.kind === "words" ? null : (s.graphic ?? null),

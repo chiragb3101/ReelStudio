@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
-import { countWords, isApproved, newShot, speakingSeconds, splitIntoLines, withoutLost } from "@/core/project";
+import { countWords, figures, isApproved, newShot, speakingSeconds, splitIntoLines, withoutLost } from "@/core/project";
 import { MAX_REEL_SECONDS, type Shot, type Source } from "@/core/types";
 import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
@@ -104,6 +104,10 @@ export function WriteStep() {
       onAsk={(ask) => run(() => maker.script(ask))}
       onStop={maker.stop}
       onApprove={() => void approve()}
+      onIdea={() => {
+        setByHand(false);
+        update({ shots: [] });
+      }}
       onFilm={() => {
         update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
         advance("shoot");
@@ -221,6 +225,7 @@ function Lines({
   onStop,
   onApprove,
   onFilm,
+  onIdea,
 }: {
   problem: string;
   revising: boolean;
@@ -228,6 +233,7 @@ function Lines({
   onStop: () => void;
   onApprove: () => void;
   onFilm: () => void;
+  onIdea: () => void;
 }) {
   const { project, ai, clips, update, removeClip } = useStudio();
   const { tone } = project;
@@ -243,7 +249,7 @@ function Lines({
   const errorText = useErrorText();
   const [rewriting, setBusy] = useState(false);
   const busy = rewriting || revising;
-  const [undos, setUndos] = useState<Record<string, { line: string; result: string }>>({});
+  const [undos, setUndos] = useState<Record<string, Required<Pick<Shot, "line" | "sources">> & { result: string }>>({});
   const [menu, setMenu] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -269,7 +275,14 @@ function Lines({
     update({ shots: next });
   }
   function edit(index: number, patch: Partial<Shot>) {
-    replace(shots.map((s, i) => (i === index ? { ...s, ...patch } : s)));
+    replace(
+      shots.map((s, i) => {
+        if (i !== index) return s;
+        // A source backs what the line said, not a new number, nor whatever is written after emptying it.
+        const stale = patch.line !== undefined && (!patch.line.trim() || figures(patch.line) !== figures(s.line));
+        return { ...s, ...(stale ? { sources: [] } : {}), ...patch };
+      }),
+    );
   }
   function remove(i: number) {
     if (shots[i].clipId && !window.confirm("Delete this line and its clip?")) return;
@@ -342,7 +355,7 @@ function Lines({
         .slice(0, 20);
       const { line } = await askAi({ task: "rewrite", how, line: active.line, tone, script }, controller.signal);
       if (controller.signal.aborted) return;
-      setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, result: line } }));
+      setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, sources: active.sources ?? [], result: line } }));
       edit(current, { line });
       setMenu(false);
     } catch (e) {
@@ -379,9 +392,7 @@ function Lines({
                   placeholder={prompts[i] ?? "Your next line"}
                   value={s.line}
                   onChange={(e) => {
-                    const line = e.target.value;
-                    // Once a line is emptied, what it says next has nothing to do with the old source.
-                    edit(i, line.trim() ? { line } : { line, sources: [] });
+                    edit(i, { line: e.target.value });
                   }}
                   onPaste={(e) => {
                     const text = e.clipboardData.getData("text");
@@ -431,7 +442,7 @@ function Lines({
                   variant="quiet"
                   className="mb-2 -ml-5"
                   onClick={() => {
-                    edit(i, { line: undo.line });
+                    edit(i, { line: undo.line, sources: undo.sources });
                     setUndos((previous) => {
                       const next = { ...previous };
                       delete next[s.id];
@@ -460,9 +471,17 @@ function Lines({
             Add line
           </Button>
         ) : (
-          <Button variant="quiet" onClick={upload}>
-            <Icon name="upload" />I have a video
-          </Button>
+          <>
+            {ai && (
+              <Button variant="quiet" onClick={onIdea}>
+                <Icon name="spark" />
+                Start from an idea
+              </Button>
+            )}
+            <Button variant="quiet" onClick={upload}>
+              <Icon name="upload" />I have a video
+            </Button>
+          </>
         )}
         {longLine && (
           <Button variant="quiet" disabled={busy} onClick={splitScript}>

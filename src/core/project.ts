@@ -98,7 +98,26 @@ export const newBrief = (): Brief => ({ about: "", questions: [], assets: [], at
 
 export const plainWords = (title: string) => ({ kind: "words" as const, title, items: [], prefix: "", suffix: "" });
 
-/** New wording laid over the shots there are, so an unchanged line keeps its footage. */
+const spoken = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** How much of the shorter line is in the other one, from 0 to 1. */
+function alike(a: string, b: string): number {
+  const [one, two] = [new Set(spoken(a)), new Set(spoken(b))];
+  return [...one].filter((w) => two.has(w)).length / Math.max(1, Math.min(one.size, two.size));
+}
+
+/** Files only the person could make again: their footage and their own voice. Things they were asked for stay in the brief. */
+export function ownTakes(p: Pick<Project, "shots" | "brief">): string[] {
+  const asked = new Set(p.brief?.assets.map((a) => a.clipId));
+  return p.shots
+    .flatMap((s) => [s.clipId, s.voice?.by === "me" ? s.voice.clipId : null])
+    .filter((id): id is string => !!id && !asked.has(id));
+}
+
+/** The numbers a line states. When they change, its source may no longer back it. */
+export const figures = (line: string) => (line.match(/\d+/g) ?? []).join(" ");
+
+/** New wording laid over the shots there are, so an unchanged or reworded line keeps its footage. */
 export function relined(shots: readonly Shot[], lines: readonly Pick<Shot, "line" | "sources">[]): Shot[] {
   const left = new Set(shots);
   const same = lines.map(({ line }) => {
@@ -108,7 +127,14 @@ export function relined(shots: readonly Shot[], lines: readonly Pick<Shot, "line
   });
   return lines.map((l, i) => {
     let shot = same[i];
-    if (!shot && shots[i] && left.delete(shots[i])) shot = shots[i];
+    if (!shot) {
+      const near = [...left].map((s) => ({ s, score: alike(s.line, l.line) })).sort((a, b) => b.score - a.score)[0];
+      const here = shots[i];
+      if (near && near.score >= 0.5) shot = near.s;
+      // A take never moves under a line that says something else.
+      else if (here && left.has(here) && !here.clipId && !here.voice) shot = here;
+      if (shot) left.delete(shot);
+    }
     return { ...(shot ?? newShot()), ...l };
   });
 }

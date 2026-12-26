@@ -14,9 +14,12 @@ export const CENTS: Record<AiRequest["task"], number> = {
   rewrite: 1,
   post: 1,
   voice: 1,
+  /** The least; reading is paid by the letter, see costOf. */
   speak: 2,
   picture: 1,
 };
+export const costOf = (r: AiRequest): number =>
+  r.task === "speak" ? Math.max(CENTS.speak, Math.ceil(r.line.length / 40)) : CENTS[r.task];
 /** Copying a voice costs little, but the account holds only so many. */
 export const COPY_CENTS = 15;
 

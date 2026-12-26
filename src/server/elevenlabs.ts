@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { z } from "zod";
-import type { AiRequest, AiResult, Challenge, CopiedVoice } from "@/core/ai-contract";
+import { CONSENT, PASSAGE, type AiRequest, type AiResult, type Challenge, type CopiedVoice } from "@/core/ai-contract";
 import { readUpTo } from "./read";
 import { sign, signed } from "./sign";
 
@@ -51,20 +51,42 @@ export const isCopy = (v: CopiedVoice) => signed(key(), `voice:${v.id}`, v.sig);
 
 const plain = (text: string): string[] => text.toLowerCase().match(/[a-z]+/g) ?? [];
 
-/** At least four of the five words and the heart of the consent sentence; recognition is not perfect. */
+/**
+ * At least four of the five words and the heart of the consent sentence; recognition is not perfect.
+ * And little besides the text on screen, or somebody else's speech could follow the consent.
+ */
 export function agreed(transcript: string, words: string): boolean {
   const heard = plain(transcript);
   const found = plain(words).filter((w) => heard.includes(w)).length;
+  const shown = plain(`${CONSENT} Today's words are ${words}. ${PASSAGE}`);
+  const known = new Set(shown);
+  if (heard.length > shown.length * 1.3 || heard.filter((w) => known.has(w)).length < heard.length * 0.75) return false;
   return found >= 4 && ["own", "voice", "agree", "copy"].filter((w) => heard.includes(w)).length >= 3;
+}
+
+const transcript = z.object({
+  text: z.string(),
+  words: z.array(z.object({ type: z.string().nullish(), speaker_id: z.string().nullish() })).nullish(),
+});
+
+/** One person speaking. A stray word heard as another speaker does not count. */
+export function alone(words: z.infer<typeof transcript>["words"]): boolean {
+  const counts = new Map<string, number>();
+  for (const w of words ?? []) {
+    if (w.type === "word" && w.speaker_id) counts.set(w.speaker_id, (counts.get(w.speaker_id) ?? 0) + 1);
+  }
+  const all = [...counts.values()];
+  return !all.length || Math.max(...all) >= 0.9 * all.reduce((a, b) => a + b, 0);
 }
 
 export async function saidIt(recording: Blob, { words }: Challenge, signal: AbortSignal): Promise<boolean> {
   const body = new FormData();
   body.set("model_id", "scribe_v2");
   body.set("language_code", "en");
+  body.set("diarize", "true");
   body.set("file", recording, fileName(recording));
-  const { text } = z.object({ text: z.string() }).parse(await call("/v1/speech-to-text", { method: "POST", body, signal }));
-  return agreed(text, words);
+  const heard = transcript.parse(await call("/v1/speech-to-text", { method: "POST", body, signal }));
+  return agreed(heard.text, words) && alone(heard.words);
 }
 
 const list = z.object({ voices: z.array(z.object({ voice_id: z.string(), name: z.string() })) });
