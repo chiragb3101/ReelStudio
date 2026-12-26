@@ -82,6 +82,13 @@ async function standIn(
         return answer({ graphic: graphic("flow", "Asked for", [["One", 0], ["Two", 0]]), emphasis: [] });
       case "questions":
         return answer(QUESTIONS);
+      case "openings":
+        return answer({
+          openings: [
+            { line: "By Tuesday my week was already gone.", why: "Drops into the moment" },
+            { line: "You are 40 percent wrong about your day.", why: "Speaks to the viewer" },
+          ],
+        });
       case "script":
         return answer(
           body.lines?.length
@@ -471,4 +478,20 @@ test("a blank page leads back to the idea", async ({ page }) => {
   await page.getByRole("navigation").getByRole("button", { name: /Write/ }).click();
   await page.getByRole("button", { name: "Start from an idea" }).click();
   await expect(page.getByRole("textbox", { name: "Your idea" })).toBeVisible();
+});
+
+test("the person picks how the reel opens, and can change their mind", async ({ page }) => {
+  await standIn(page);
+  await draft(page);
+  const first = page.getByRole("textbox", { name: "Line 1", exact: true });
+  await page.getByRole("button", { name: "Other openings" }).click();
+  const sheet = page.getByRole("dialog", { name: "Pick an opening" });
+  await sheet.getByRole("button", { name: /40 percent wrong/ }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(first).toHaveValue("You are 40 percent wrong about your day.");
+  // The figure came from line 3, and so does its source.
+  await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(2);
+  await page.getByRole("button", { name: "Undo rewrite" }).click();
+  await expect(first).toHaveValue(LINES[0].line);
+  await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(1);
 });

@@ -69,6 +69,17 @@ AI never writes code that runs. It fills in a small schema (`Graphic` in `src/co
 
 Matching captions to a recorded voice downloads a speech model of about 80 MB from Hugging Face, plus its runtime from jsDelivr, the first time. It starts by itself on computers and asks on phones. If the download fails, estimated timing stays.
 
+### What the AI knows about reels
+
+`CRAFT` and `OPENING` in `src/server/prompts.ts` guide the script, the openings to choose from and the shot list. They rest on:
+
+- **Subject in 3 seconds, hook within 6.** [TikTok's creative guide](https://ads.tiktok.com/help/article/creative-best-practices?lang=en) says so, and its [Creative Codes](https://ads.tiktok.com/business/library/Creative_Codes_ENG.pdf) report 90% of ad recall landing within 6 seconds. That is about ads, and the studies are from 2020 to 2022.
+- **Worth watching through and worth sending on.** Instagram's head named [watch time, likes and sends](https://www.socialmediatoday.com/news/instagram-shares-algorithm-insights-for-2025/738034/) as the signals that matter most, with sends counting slightly more for reaching strangers.
+- **30 to 45 seconds is a choice, not a law.** In [9.8 million brand Reels](https://www.socialinsider.io/blog/instagram-reels-length/), 45 to 60 seconds did best, which is a correlation. A shorter reel is quicker to make, and people can ask for more.
+- **Ways to open** are adapted from the [hook-writer](https://github.com/social-media-skills/skills) and [reels-scripting](https://github.com/charlie947/social-media-skills) skills (both MIT).
+
+Claims that circulate without a source, such as sends counting 3 to 5 times a like, are left out.
+
 ### Limits
 
 - Reels up to 3 minutes; clips up to 15 minutes and 2 GB.

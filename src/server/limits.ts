@@ -12,6 +12,7 @@ export const CENTS: Record<AiRequest["task"], number> = {
   plan: 4,
   graphic: 1,
   rewrite: 1,
+  openings: 1,
   post: 1,
   voice: 1,
   /** The least; reading is paid by the letter, see costOf. */
