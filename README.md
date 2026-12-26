@@ -1,13 +1,13 @@
 # ReelStudio
 
-Type one idea and get a finished vertical video: script, voice, pictures, motion graphics, captions and cuts. Swap in your own footage wherever you like. The reel is edited and exported in the browser, with no account.
+Make a reel in minutes, with yourself in it. ReelStudio asks the right questions, drafts the script with you, tells you what to film and from which angle, and puts your takes, your screenshots, motion graphics and captions together. The reel is edited and exported in the browser, with no account.
 
-1. **Write.** Give it an idea and it writes the script and makes every scene. Or write your own lines, and it edits those without changing a word.
-2. **Film.** Each line comes with a shot idea. Record it in the app, upload a clip, or leave the made scene as it is. One long take can be split across the lines automatically.
-3. **Cut.** The reel is already assembled and captioned. Change words, graphics (by asking, or by hand), pictures, voice, trims, order and style.
+1. **Write.** Say what the reel is about. It asks a few questions, and for things worth showing, such as a screenshot of your app. Then it drafts a script, links the source of every fact it added, and changes the script as you talk to it. Nothing goes further until you approve it. Or write your own lines.
+2. **Film.** Every approved line becomes a shot: you on camera with an angle and a framing guide, something of yours on screen, or a motion graphic. Record or upload, and say the lines that go over pictures. Whatever you skip can be filled in for you.
+3. **Cut.** The reel is already assembled and captioned. Change words, graphics (by asking, or by hand), voice, trims, order and style.
 4. **Finish.** Download a 1080×1920 MP4, a cover image and the post text.
 
-Making scenes from an idea needs an AI key on the server (below). Without one, the app still takes a script and your footage to a finished MP4.
+Questions, drafts, chat and shot plans need an AI key on the server (below). Without one, the app still takes a script and your footage to a finished MP4.
 
 ## Run it
 
@@ -24,7 +24,7 @@ To try it on a phone, use an `https` address. Browsers only allow the camera and
 
 ## Turn on AI
 
-Copy `.env.example` to `.env.local` and add an [OpenRouter](https://openrouter.ai/keys) key. One key covers writing (Claude), voice (ElevenLabs) and pictures (FLUX). A reel costs roughly 10 cents. Without a key those buttons are hidden and everything else works.
+Copy `.env.example` to `.env.local` and add an [OpenRouter](https://openrouter.ai/keys) key. One key covers writing (Claude), looking facts up on the web, stock voices (ElevenLabs) and pictures (FLUX). A reel costs roughly 10 to 30 cents, depending on how much you chat. Without a key those buttons are hidden and everything else works.
 
 You pay for what visitors generate, so:
 
@@ -33,9 +33,17 @@ You pay for what visitors generate, so:
 - On serverless hosting, add Upstash Redis so those limits are shared between instances. Without it each instance counts separately.
 - Per-visitor limits rely on your host setting the client IP header. Vercel and most proxies do; a bare `next start` on the internet does not.
 
+### Copying your own voice
+
+Add an [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key as `ELEVENLABS_API_KEY`, on a plan that includes instant voice cloning, and people can have unsaid lines read in their own voice. Without it the option is hidden.
+
+- They read aloud a consent sentence and five fresh words. The server checks both before copying anything, so a recording of somebody else is refused.
+- The copy is kept in your ElevenLabs account, and only the device that made it can use or delete it.
+- An account holds a limited number of voices. When it is full, the oldest copy made here is deleted to make room; other voices are never touched. Its owner is asked to record again.
+
 ## Host it
 
-Any host that runs Next.js works, including serverless. The server only serves the page and `/api/ai`. Footage never reaches it; ideas and script lines do when AI is used, and go on to OpenRouter.
+Any host that runs Next.js works, including serverless. The server only serves the page and `/api/ai`. Footage and pictures never reach it. Ideas, answers, chat and script lines do when AI is used, and go on to OpenRouter. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
 
 ## How it works
 
@@ -50,9 +58,11 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/core/one-take.ts` | Cuts one long take into shots. |
 | `src/core/db.ts` | Saves projects and footage in IndexedDB. |
 | `src/state/studio.tsx` | The state every screen uses. |
-| `src/state/maker.ts` | Idea to reel: script and edit first, then voices and pictures in parallel. |
-| `src/app/api/ai/route.ts` | The only server endpoint. Checks origin, input and limits. |
-| `src/server/` | Prompts, limits and the calls to OpenRouter. |
+| `src/core/angles.ts` | The camera angles a shot can ask for. |
+| `src/state/maker.ts` | Everything AI does to a reel: questions, script, plan, voices, pictures. |
+| `src/app/api/ai/route.ts` | The AI endpoint. Checks origin, input and limits. |
+| `src/app/api/voice/route.ts` | Copies and deletes a person's own voice. |
+| `src/server/` | Prompts, limits and the calls to OpenRouter and ElevenLabs. |
 
 AI never writes code that runs. It fills in a small schema (`Graphic` in `src/core/types.ts`), which is checked and then drawn by the app.
 

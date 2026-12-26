@@ -1,4 +1,4 @@
-import type { Clip, Project, Shot, VoiceName } from "./types";
+import type { Brief, Clip, MadeVoice, Project, Shot } from "./types";
 
 export function newId(): string {
   // randomUUID only exists on secure origins; a LAN address on a phone is not one.
@@ -42,12 +42,16 @@ export function copyReel(p: Project, footage: Iterable<Clip>): { project: Projec
       voice: s.voice && voice ? { ...s.voice, clipId: voice } : null,
     };
   });
-  return { project: { ...p, id, shots }, clips };
+  const brief = p.brief && { ...p.brief, assets: p.brief.assets.map((a) => ({ ...a, clipId: moved(a.clipId) })) };
+  return { project: { ...p, id, shots, ...(brief ? { brief } : {}) }, clips };
 }
 
-/** Every stored file a shot uses. */
-export function mediaOf(s: Shot): string[] {
-  return [s.clipId, s.voice?.clipId, s.picture].filter((id) => !!id) as string[];
+/** Every stored file a reel uses, in its shots or waiting to be put in one. */
+export function mediaOf(p: Pick<Project, "shots" | "brief">): string[] {
+  return [
+    ...p.shots.flatMap((s) => [s.clipId, s.voice?.clipId, s.picture]),
+    ...(p.brief?.assets.map((a) => a.clipId) ?? []),
+  ].filter((id) => !!id) as string[];
 }
 
 /** The same shot without files that are not there. */
@@ -59,22 +63,54 @@ export function withoutLost(s: Shot, there: { has: (id: string) => boolean }): S
   return next;
 }
 
-/** The app has something to show for this shot, or a picture on its way. */
+/** There is something to show for this shot without footage, or a picture on its way. */
 export function hasScene(s: Shot): boolean {
+  // These wait for the person; what was planned to go over them is not a scene by itself.
+  if (s.role === "camera") return false;
+  if (s.role === "asset") return !!s.picture;
   return !!(s.graphic || s.picture || s.voice || s.pictureIdea);
 }
 
-/** In the reel: has footage, a made scene, or stands as a text card. */
+/** Heard through a separate voice, not through its own footage. */
+const isVoiced = (s: Shot) => (s.clipId ? !!s.voiceOver : hasScene(s));
+
+/** In the reel and nothing left to do: footage, a scene with its voice, or a text card. */
 export function isFilmed(s: Shot): boolean {
+  if (s.role && isVoiced(s) && !s.card) return s.voice?.line === s.line;
   return !!s.clipId || (!!s.line.trim() && (s.card || hasScene(s)));
 }
 
-export const voiceOf = (p: Project): VoiceName => p.voice ?? "sarah";
+export const voiceOf = (p: Project): MadeVoice => p.voice ?? "sarah";
 
-/** A made scene that should be read out but is not, or no longer says what is written. */
-export function needsVoice(s: Shot, by: VoiceName): boolean {
-  const heard = hasScene(s) && (!s.clipId || s.voiceOver);
-  return !!heard && !!s.line.trim() && (s.voice?.line !== s.line || s.voice.by !== by);
+/** Should be read out but is not, or no longer says what is written. */
+export function needsVoice(s: Shot, by: MadeVoice): boolean {
+  if (!isVoiced(s) || !s.line.trim()) return false;
+  return s.voice?.line !== s.line || (s.voice.by !== "me" && s.voice.by !== by);
+}
+
+/** Every written line has been approved as it now stands, and has its shot planned. */
+export function isApproved(shots: readonly Shot[]): boolean {
+  const written = shots.filter((s) => s.line.trim());
+  return written.length > 0 && written.every((s) => s.planned === s.line);
+}
+
+export const newBrief = (): Brief => ({ about: "", questions: [], assets: [], at: 0, chat: [] });
+
+export const plainWords = (title: string) => ({ kind: "words" as const, title, items: [], prefix: "", suffix: "" });
+
+/** New wording laid over the shots there are, so an unchanged line keeps its footage. */
+export function relined(shots: readonly Shot[], lines: readonly Pick<Shot, "line" | "sources">[]): Shot[] {
+  const left = new Set(shots);
+  const same = lines.map(({ line }) => {
+    const shot = [...left].find((s) => s.line.trim() === line.trim());
+    if (shot) left.delete(shot);
+    return shot;
+  });
+  return lines.map((l, i) => {
+    let shot = same[i];
+    if (!shot && shots[i] && left.delete(shots[i])) shot = shots[i];
+    return { ...(shot ?? newShot()), ...l };
+  });
 }
 
 export function newProject(): Project {

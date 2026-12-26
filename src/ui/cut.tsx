@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { retime, wordsWithin } from "@/core/captions";
 import { captionByHand, LANGUAGES } from "@/core/listen";
 import type { Segment } from "@/core/timeline";
-import { FPS, MAX_REEL_SECONDS, type CaptionLook, type Shot, type VoiceName, type Word } from "@/core/types";
-import { hasScene, needsVoice, voiceOf } from "@/core/project";
+import { FPS, MAX_REEL_SECONDS, type CaptionLook, type MadeVoice, type Shot, VOICES, type Word } from "@/core/types";
+import { myVoice } from "@/core/ai";
+import { hasScene, needsVoice, plainWords, voiceOf } from "@/core/project";
 import { ACCENTS as MADE_ACCENTS, useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
 import { GraphicSheet } from "./graphic-sheet";
@@ -27,6 +28,7 @@ import { Monitor, usePlayback, usePlayhead, type Playback } from "./player";
 import { useRewards } from "./rewards";
 import { SceneThumb } from "./scene";
 import { Trim } from "./trim";
+import { VOICE_NAMES } from "./voice";
 import { useListening } from "./use-listening";
 
 const ACCENTS = [
@@ -35,13 +37,6 @@ const ACCENTS = [
   { value: MADE_ACCENTS.blue, name: "Blue" },
   { value: MADE_ACCENTS.pink, name: "Pink" },
   { value: "#FFFFFF", name: "White" },
-];
-
-const VOICE_NAMES: { value: VoiceName; label: string }[] = [
-  { value: "sarah", label: "Sarah" },
-  { value: "george", label: "George" },
-  { value: "jessica", label: "Jessica" },
-  { value: "brian", label: "Brian" },
 ];
 
 function Filmstrip({
@@ -157,7 +152,7 @@ function CardText({ shot }: { shot: Shot }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <label>
-      <span className="sr-only">{hasScene(shot) ? "What is said" : "Text on the card"}</span>
+      <span className="sr-only">{shot.card ? "Text on the card" : "What is said"}</span>
       <textarea
         rows={3}
         value={draft ?? shot.line}
@@ -203,8 +198,9 @@ function ShotPanel({
     update({ shots });
   };
   const others = project.shots.filter(filmed);
-  const landscape = clip && clip.width / clip.height > 9 / 16 + 0.02;
-  const tall = clip && clip.width / clip.height < 9 / 16 - 0.02;
+  const seen = clip ?? (shot.role === "asset" && shot.picture ? clips.get(shot.picture) : undefined);
+  const landscape = seen && seen.width / seen.height > 9 / 16 + 0.02;
+  const tall = seen && seen.width / seen.height < 9 / 16 - 0.02;
 
   if (tool === "words")
     return clip && !(shot.voiceOver && shot.voice) ? (
@@ -224,11 +220,11 @@ function ShotPanel({
         }}
       />
     ) : (
-      <p className="py-4 text-center text-soft">{hasScene(shot) ? "Scenes last as long as the voice." : "Text cards time themselves."}</p>
+      <p className="py-4 text-center text-soft">{hasScene(shot) ? "This lasts as long as the voice." : "Text cards time themselves."}</p>
     );
   return (
     <div className="grid gap-4">
-      {clip && (landscape || tall) && (
+      {seen && (landscape || tall) && (
         <div className="grid gap-3">
           <Segmented
             label="Framing"
@@ -254,7 +250,7 @@ function ShotPanel({
       )}
       {clip && shot.voice && (
         <Toggle
-          label="Keep the made voice"
+          label="Hear the voice-over"
           checked={!!shot.voiceOver}
           onChange={(voiceOver) => updateShot(shot.id, { voiceOver })}
         />
@@ -262,8 +258,8 @@ function ShotPanel({
       <div>
         {(clip || hasScene(shot)) && <Row icon="spark" label={shot.graphic ? "Change the graphic" : "Add a graphic"} onClick={onGraphic} />}
         {onRedraw && <Row icon="flip" label={shot.picture ? "Try another picture" : "Add a picture"} onClick={onRedraw} />}
-        {!clip && shot.picture && (
-          <Row icon="close" label="Remove the picture" onClick={() => updateShot(shot.id, { picture: null, pictureIdea: null, ...(shot.graphic ? {} : { graphic: { kind: "words", title: shot.line, items: [], prefix: "", suffix: "" } }) })} />
+        {!clip && shot.picture && shot.role !== "asset" && (
+          <Row icon="close" label="Remove the picture" onClick={() => updateShot(shot.id, { picture: null, pictureIdea: null, ...(shot.graphic ? {} : { graphic: plainWords(shot.line) }) })} />
         )}
         {others[0]?.id !== shot.id && <Row icon="back" label="Move earlier" onClick={() => swap(-1)} />}
         {others.at(-1)?.id !== shot.id && <Row icon="arrow" label="Move later" onClick={() => swap(1)} />}
@@ -283,14 +279,15 @@ function ShotPanel({
 function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) {
   const { project, ai, update } = useStudio();
   const { style } = project;
+  const [mine] = useState(() => !!myVoice());
   const set = (patch: Partial<typeof style>) => update((p) => ({ style: { ...p.style, ...patch } }));
   return (
     <div className="grid gap-4">
-      {ai && project.shots.some((s) => s.voice) && (
-        <Segmented<VoiceName>
+      {ai && project.shots.some((s) => s.voice && s.voice.by !== "me") && (
+        <Segmented<MadeVoice>
           label="Voice"
           value={voiceOf(project)}
-          options={VOICE_NAMES}
+          options={[...(mine ? (["mine"] as const) : []), ...VOICES].map((value) => ({ value, label: VOICE_NAMES[value] }))}
           onChange={(voice) => update({ voice })}
         />
       )}
@@ -382,7 +379,7 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
 }
 
 export function CutStep() {
-  const { project, clips, timeline, ai, importing, setStep, update } = useStudio();
+  const { project, clips, timeline, ai, importing, setStep, setFocusShot, update } = useStudio();
   const maker = useMaker();
   const [graphicOpen, setGraphicOpen] = useState(false);
   const [making, setMaking] = useState("");
@@ -479,9 +476,20 @@ export function CutStep() {
     }
   };
   const mute = project.shots.filter((s) => needsVoice(s, voiceOf(project)));
-  const blank = project.shots.filter((s) => !s.clipId && !s.picture && s.pictureIdea);
-  const unedited = segments.length > 0 && segments.every((s) => !hasScene(s.shot)) && project.shots.some((s) => s.line.trim());
-  const offer = !ai
+  /** Lines that are the person's to say: planned that way, or said by them before. */
+  const unsaid = mute.filter((s) => (s.role && !s.voice) || s.voice?.by === "me");
+  const blank = project.shots.filter((s) => !s.role && !s.clipId && !s.picture && s.pictureIdea);
+  const unedited = segments.length > 0 && segments.every((s) => !s.shot.planned && !hasScene(s.shot)) && project.shots.some((s) => s.line.trim());
+  const offer = unsaid.length
+    ? {
+        text: unsaid.some((s) => s.voice) ? "You changed a line you said." : unsaid.length === 1 ? "One shot has no voice." : `${unsaid.length} shots have no voice.`,
+        label: "Say it",
+        run: () => {
+          setFocusShot(unsaid[0].id);
+          setStep("shoot");
+        },
+      }
+    : !ai
     ? null
     : mute.length
       ? {
@@ -492,7 +500,7 @@ export function CutStep() {
       : blank.length
         ? { text: "Some pictures are missing.", label: "Add them", run: () => work("Making pictures…", maker.refresh) }
         : unedited
-          ? { text: "Add graphics, zooms and transitions.", label: "Edit it for me", run: () => work("Editing your reel…", maker.make) }
+          ? { text: "Add graphics, zooms and transitions.", label: "Edit it for me", run: () => work("Editing your reel…", maker.plan) }
           : null;
 
   if (!selected) {
@@ -520,7 +528,8 @@ export function CutStep() {
           <Filmstrip
             playback={playback}
             selected={selected.shot.id}
-            onSelect={(s) => playback.player?.seek(s.startFrame)}
+            // A scene starts empty and fills up, so stop where there is something to see.
+            onSelect={(s) => playback.player?.seek(s.startFrame + (s.kind === "scene" ? Math.min(24, Math.floor(s.frames / 3)) : 0))}
           />
           {making ? (
             <div role="status" className="mt-2 flex min-h-11 items-center gap-3 text-sm text-soft">
@@ -535,7 +544,7 @@ export function CutStep() {
               <div className="mt-2 flex items-center justify-between gap-2 text-sm text-soft">
                 {offer.text}
                 <Button className="text-sm" disabled={importing} onClick={() => void offer.run()}>
-                  <Icon name="spark" />
+                  <Icon name={unsaid.length ? "mic" : "spark"} />
                   {offer.label}
                 </Button>
               </div>

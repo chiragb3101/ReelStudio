@@ -1,38 +1,31 @@
 import { aiRequest, type AiRequest } from "@/core/ai-contract";
 import { CENTS, checkLimits } from "@/server/limits";
+import { canCopyVoices, isCopy, NoSuchVoice } from "@/server/elevenlabs";
 import { answer, wrote } from "@/server/openrouter";
 import { readUpTo } from "@/server/read";
+import { fail, sameSite, visitorOf } from "@/server/visitor";
 
 export const maxDuration = 60;
 
-const MAX_BODY = 20_000;
+const MAX_BODY = 60_000;
 
 const FAILED: Record<AiRequest["task"], string> = {
-  reel: "The reel couldn't be written this time. Nothing was lost. Try again in a minute.",
+  questions: "We couldn't get your questions ready. Try again in a minute.",
+  script: "The script couldn't be written this time. Nothing was lost. Try again in a minute.",
+  plan: "Your shots couldn't be planned this time. Nothing was lost. Try again in a minute.",
   graphic: "That graphic couldn't be made. Try again, or change it by hand.",
   rewrite: "The line couldn't be rewritten. Try again, or change it yourself.",
   post: "The post text couldn't be written. Try again, or write it yourself.",
   voice: "The voice couldn't be made. Try again in a minute.",
+  speak: "Your voice couldn't be used just now. Try again in a minute.",
   picture: "The picture couldn't be made. Try again in a minute.",
 };
 
-const fail = (status: number, error: string) => Response.json({ error }, { status });
-
 export function GET() {
   return Response.json(
-    { available: Boolean(process.env.OPENROUTER_API_KEY) },
+    { available: Boolean(process.env.OPENROUTER_API_KEY), copiesVoices: canCopyVoices() },
     { headers: { "Cache-Control": "no-store" } },
   );
-}
-
-function sameSite(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return false;
-  try {
-    return new URL(origin).host === request.headers.get("host");
-  } catch {
-    return false;
-  }
 }
 
 export async function POST(request: Request) {
@@ -51,17 +44,15 @@ export async function POST(request: Request) {
   if (!parsed.success) return fail(400, "Write a little more first, or shorten very long lines.");
   const { data } = parsed;
   if (data.task === "picture" && !wrote(data.prompt, data.sig)) {
-    return fail(403, "That picture can't be made any more. Make the reel again to get new ones.");
+    return fail(403, "That picture can't be made any more. Change the line and approve the script again to get new ones.");
+  }
+  if (data.task === "speak" && !(canCopyVoices() && isCopy(data))) {
+    return fail(410, "Your copied voice can't be used here any more. Copy it again, or record the line.");
   }
 
-  // The hosting proxy sets this; the first entry is the visitor.
-  const visitor =
-    request.headers.get("x-real-ip") ??
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "unknown";
   let verdict;
   try {
-    verdict = await checkLimits(visitor, CENTS[data.task]);
+    verdict = await checkLimits(visitorOf(request), CENTS[data.task]);
   } catch (e) {
     // Fail closed: a broken limiter must not mean unlimited spending.
     console.error("rate limiter failed", e);
@@ -79,6 +70,7 @@ export async function POST(request: Request) {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(55_000)]);
     return Response.json({ result: await answer(data, signal) });
   } catch (e) {
+    if (e instanceof NoSuchVoice) return fail(410, "Your copied voice is no longer stored. Copy it again, or record the line.");
     console.error(e);
     return fail(502, FAILED[data.task]);
   }

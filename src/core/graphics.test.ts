@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cues, tidyGraphic } from "./graphics";
-import { copyReel, mediaOf, needsVoice, newProject, newShot } from "./project";
+import { copyReel, isApproved, isFilmed, mediaOf, needsVoice, newBrief, newProject, newShot, relined } from "./project";
 import type { Clip, Graphic, Word } from "./types";
 
 const say = (text: string): Word[] => text.split(" ").map((t, i) => ({ text: t, start: i * 0.4, end: i * 0.4 + 0.3 }));
@@ -44,9 +44,10 @@ describe("made media", () => {
     const clip = (id: string): Clip => ({
       id, projectId: "x", blob: new Blob(), name: "", duration: 1, width: 0, height: 0, hasAudio: false, poster: null,
     });
-    const copy = copyReel({ ...newProject(), shots: [shot] }, [clip("v"), clip("p")]);
-    expect(mediaOf(copy.project.shots[0]).sort()).toEqual(copy.clips.map((c) => c.id).sort());
-    expect(mediaOf(copy.project.shots[0])).not.toContain("v");
+    const brief = { ...newBrief(), assets: [{ id: "a1", name: "Screenshot", why: "", clipId: "waiting" }] };
+    const copy = copyReel({ ...newProject(), shots: [shot], brief }, [clip("v"), clip("p"), clip("waiting")]);
+    expect(mediaOf(copy.project).sort()).toEqual(copy.clips.map((c) => c.id).sort());
+    expect(mediaOf(copy.project)).not.toContain("v");
   });
   it("needs a new voice when the words or the reader change, unless footage speaks", () => {
     expect(needsVoice(shot, "sarah")).toBe(false);
@@ -54,5 +55,44 @@ describe("made media", () => {
     expect(needsVoice({ ...shot, line: "Goodbye" }, "sarah")).toBe(true);
     expect(needsVoice({ ...shot, line: "Goodbye", clipId: "c" }, "sarah")).toBe(false);
     expect(needsVoice(newShot("Never made"), "sarah")).toBe(false);
+  });
+});
+
+describe("a planned shot", () => {
+  const graphic: Graphic = { kind: "words", title: "Hi", items: [], prefix: "", suffix: "" };
+  const voice = { clipId: "v", words: [], line: "Hello", by: "me" as const };
+  const base = { ...newShot("Hello"), planned: "Hello", graphic };
+  it("waits for the person, whatever was planned to go over it", () => {
+    expect(isFilmed({ ...base, role: "camera" })).toBe(false);
+    expect(isFilmed({ ...base, role: "asset" })).toBe(false);
+    expect(isFilmed({ ...base, role: "camera", clipId: "c" })).toBe(true);
+  });
+  it("is ready once its line is said over it", () => {
+    expect(isFilmed({ ...base, role: "graphic" })).toBe(false);
+    expect(isFilmed({ ...base, role: "graphic", voice })).toBe(true);
+    expect(isFilmed({ ...base, role: "asset", picture: "p", voice })).toBe(true);
+    expect(isFilmed({ ...base, role: "asset", clipId: "c", voiceOver: true })).toBe(false);
+    expect(isFilmed({ ...base, role: "graphic", voice: { ...voice, line: "Old" } })).toBe(false);
+  });
+  it("never has a recorded voice replaced because another reader was picked", () => {
+    expect(needsVoice({ ...base, role: "graphic", voice }, "brian")).toBe(false);
+  });
+  it("needs approving again when its line changes", () => {
+    expect(isApproved([base, newShot()])).toBe(true);
+    expect(isApproved([{ ...base, line: "Hello there" }])).toBe(false);
+    expect(isApproved([newShot()])).toBe(false);
+  });
+});
+
+describe("relined", () => {
+  const shots = ["One.", "Two.", "Three."].map((l, i) => ({ ...newShot(l), clipId: `c${i}` }));
+  const clipsOf = (lines: string[]) => relined(shots, lines.map((line) => ({ line, sources: [] }))).map((s) => s.clipId);
+  it("keeps footage with its line, wherever the line goes", () => {
+    expect(clipsOf(["Three.", "One.", "Two."])).toEqual(["c2", "c0", "c1"]);
+    expect(clipsOf(["One.", "Three."])).toEqual(["c0", "c2"]);
+    expect(clipsOf(["New.", "One.", "Two.", "Three."])).toEqual([null, "c0", "c1", "c2"]);
+  });
+  it("treats a reworded line as the same shot", () => {
+    expect(clipsOf(["One.", "Two, but better.", "Three."])).toEqual(["c0", "c1", "c2"]);
   });
 });

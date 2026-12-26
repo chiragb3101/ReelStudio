@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { askAi } from "@/core/ai";
+import { askAi, keepVoice, myVoice, VoiceGone } from "@/core/ai";
 import type { ACCENT_NAMES, AiResult } from "@/core/ai-contract";
 import { normal, tokenize, withScriptSpelling } from "@/core/captions";
 import { tidyGraphic } from "@/core/graphics";
 import { estimateCaptions } from "@/core/listen";
 import { importPicture, importVoice, UserError } from "@/core/media";
-import { hasScene, needsVoice, newShot, voiceOf } from "@/core/project";
-import type { Graphic, Shot } from "@/core/types";
-import { useStudio, type Studio } from "./studio";
+import { isFilmed, needsVoice, newBrief, newId, plainWords, relined, voiceOf } from "@/core/project";
+import type { Asset, Clip, Graphic, MadeVoice, Project, Shot } from "@/core/types";
+import { shows, useStudio, type Studio } from "./studio";
 
 export const ACCENTS: Record<(typeof ACCENT_NAMES)[number], string> = {
   yellow: "#FFDC32",
@@ -19,73 +19,167 @@ export const ACCENTS: Record<(typeof ACCENT_NAMES)[number], string> = {
 const POOL = 3;
 
 export type Making =
+  | { stage: "asking" }
   | { stage: "writing" }
+  | { stage: "planning" }
   /** Voices and pictures, by what is finished. */
   | { stage: "making"; done: number; total: number };
 
-type Written = AiResult<"reel">["shots"][number];
+type Planned = AiResult<"plan">["shots"][number];
 
-function asGraphic(g: Written["graphic"]): Graphic | null {
+function asGraphic(g: Planned["graphic"]): Graphic | null {
   return g.kind === "none" ? null : tidyGraphic({ ...g, kind: g.kind });
 }
 
-/** Lay the model's edit over a shot. Footage keeps its own sound and picture. */
-function dress(shot: Shot, made: Written): Shot {
+/** Lay the plan over a shot. What the person already filmed, said or added stays. */
+function dress(shot: Shot, made: Planned, assets: Asset[], clips: ReadonlyMap<string, Clip>): Shot {
+  // A take of their own makes it a camera shot, unless it was put there as something to show.
+  const role = shot.clipId || shot.voice || shot.picture ? (shot.role ?? "camera") : made.role;
   const graphic = asGraphic(made.graphic);
   const spell = (text: string) => tokenize(text).map(normal).join(" ");
   // Over footage the captions already say the line.
-  const echo = !!shot.clipId && graphic?.kind === "words" && spell(graphic.title) === spell(shot.line);
-  return {
+  const echo = role !== "graphic" && graphic?.kind === "words" && spell(graphic.title) === spell(shot.line);
+  const next: Shot = {
     ...shot,
-    direction: shot.direction || made.direction.trim(),
+    role,
+    angle: made.angle,
+    planned: shot.line,
+    // A note they wrote before there was a plan is theirs.
+    direction: shot.planned === undefined && shot.direction ? shot.direction : made.direction.trim(),
     graphic: echo ? null : graphic,
     emphasis: made.emphasis.slice(0, 4),
     transition: made.transition,
     pictureIdea: made.picture,
-    // Something must be on screen even if the picture never arrives.
-    ...(!shot.clipId && !graphic && !made.picture
-      ? { graphic: { kind: "words" as const, title: shot.line, items: [], prefix: "", suffix: "" } }
-      : {}),
+    card: false,
   };
+  if (role === "graphic" && !next.graphic) next.graphic = plainWords(shot.line);
+  if (role !== "asset") return next;
+  let asset = assets.find((a) => a.id === (shot.asset ?? made.asset));
+  if (!asset) {
+    // The plan wants something nobody mentioned yet, so it becomes one more thing to ask for.
+    asset = { id: newId(), name: made.direction.trim() || "Something to show", why: "", clipId: null };
+    assets.push(asset);
+  }
+  const clip = asset.clipId ? clips.get(asset.clipId) : undefined;
+  return { ...next, asset: asset.id, ...(clip && !shot.clipId && !shot.picture ? shows(clip, !!asset.speaks) : {}) };
 }
 
-/** Script and edit, from the idea or for the lines already written. */
-async function direct(studio: Studio, signal: AbortSignal) {
-  const { id, idea, tone, shots } = studio.peek();
-  const lines = shots.filter((s) => s.line.trim());
+function checked(p: Project) {
+  const lines = p.shots.filter((s) => s.line.trim());
   if (lines.length > 20) throw new UserError("That's more than 20 lines. Remove some, then try again.");
   if (lines.some((s) => s.line.trim().length > 600)) {
     throw new UserError("One of your lines is over 600 characters. Split it, then try again.");
   }
-  if (idea.trim().length > 4000) throw new UserError("Shorten your idea to 4,000 characters first.");
+  if (p.idea.trim().length > 4000) throw new UserError("Shorten your idea to 4,000 characters first.");
+  return lines;
+}
+
+const listed = (p: Project) =>
+  (p.brief?.assets ?? []).slice(0, 12).map((a) => ({ id: a.id, name: a.name.slice(0, 200), have: !!a.clipId }));
+
+/** What only the person can know, before anything is written. */
+async function question(studio: Studio, signal: AbortSignal) {
+  const { id, idea, tone } = studio.peek();
+  const made = await askAi({ task: "questions", idea, tone }, signal);
+  signal.throwIfAborted();
+  if (!studio.isOpen(id)) return;
+  studio.update((p) => ({
+    brief: {
+      ...newBrief(),
+      about: idea.trim(),
+      questions: made.questions.map((q) => ({ ...q, answer: "" })),
+      // Something they added for an earlier version of the idea is still theirs.
+      assets: [
+        ...(p.brief?.assets.filter((a) => a.clipId) ?? []),
+        ...made.assets.map((a) => ({ id: newId(), name: a.name.trim().slice(0, 200), why: a.why.trim(), clipId: null })),
+      ],
+    },
+  }));
+}
+
+/** A first draft, or the next version of the script after `ask`. */
+async function script(studio: Studio, ask: string, signal: AbortSignal) {
+  const before = studio.peek();
+  const lines = checked(before);
+  const brief = before.brief ?? newBrief();
   const made = await askAi(
-    { task: "reel", idea, tone, script: lines.map((s) => s.line.trim()) },
+    {
+      task: "script",
+      idea: before.idea,
+      tone: before.tone,
+      answers: brief.questions
+        .filter((q) => q.answer.trim())
+        .map((q) => ({ question: q.text.slice(0, 300), answer: q.answer.trim().slice(0, 1000) })),
+      assets: listed(before),
+      lines: lines.map((s) => ({ line: s.line.trim(), sources: s.sources ?? [] })),
+      ask,
+      chat: brief.chat.slice(-8).map((m) => ({ ...m, text: m.text.slice(0, 1000) })),
+    },
     signal,
   );
   signal.throwIfAborted();
-  if (!studio.isOpen(id)) throw new Error("another reel was opened");
+  if (!studio.isOpen(before.id)) return;
   studio.update((p) => ({
-    shots: lines.length
-      ? p.shots
-          .filter((s) => s.line.trim() || s.clipId)
-          .map((s) => {
-            const i = lines.findIndex((l) => l.id === s.id);
-            // Scenes that are already made may have been changed by hand.
-            return i < 0 || hasScene(s) ? s : dress(s, made.shots[i]);
-          })
-      : [...made.shots.map((m) => dress(newShot(m.line.trim()), m)), ...p.shots.filter((s) => s.clipId)],
-    style: p.shots.some(hasScene) ? p.style : { ...p.style, accent: ACCENTS[made.accent] },
-    cover: { ...p.cover, title: p.cover.title ?? (made.title.trim() || null) },
-    postText: p.postText ?? (made.post.trim() || null),
-    checked: [],
+    shots: [...relined(p.shots.filter((s) => s.line.trim()), made.lines), ...p.shots.filter((s) => !s.line.trim() && s.clipId)],
+    brief: {
+      ...(p.brief ?? newBrief()),
+      chat: [
+        ...(p.brief?.chat ?? []),
+        ...(ask ? [{ from: "you" as const, text: ask }] : []),
+        { from: "app" as const, text: made.reply || (ask ? "Done." : "Here is a first draft.") },
+      ],
+    },
   }));
+}
+
+/** How the approved script is filmed and edited. Lines planned before keep their shot. */
+async function plan(studio: Studio, signal: AbortSignal) {
+  const { id, ...before } = studio.peek();
+  const lines = checked({ ...before, id });
+  const made = await askAi(
+    { task: "plan", idea: before.idea, tone: before.tone, script: lines.map((s) => s.line.trim()), assets: listed({ ...before, id }) },
+    signal,
+  );
+  signal.throwIfAborted();
+  if (!studio.isOpen(id)) return;
+  studio.update((p) => {
+    const brief = p.brief ?? newBrief();
+    const assets = [...brief.assets];
+    const shots = p.shots
+      .filter((s) => s.line.trim() || s.clipId)
+      .map((s) => {
+        const i = lines.findIndex((l) => l.id === s.id);
+        const shot = made.shots[i];
+        return !shot || s.planned === s.line || s.line !== lines[i].line ? s : dress(s, shot, assets, studio.clips);
+      });
+    return {
+      shots,
+      brief: { ...brief, assets },
+      style: p.shots.some((s) => s.planned) ? p.style : { ...p.style, accent: ACCENTS[made.accent] },
+      cover: { ...p.cover, title: p.cover.title ?? (made.title.trim() || null) },
+      postText: p.postText ?? (made.post.trim() || null),
+      checked: [],
+    };
+  });
+}
+
+async function read(line: string, by: MadeVoice, signal: AbortSignal) {
+  if (by !== "mine") return askAi({ task: "voice", line, by }, signal);
+  const mine = myVoice();
+  if (!mine) throw new UserError("Your copied voice isn't on this device. Copy it again, or record the line.");
+  try {
+    return await askAi({ task: "speak", line, ...mine }, signal);
+  } catch (e) {
+    if (e instanceof VoiceGone) keepVoice(null);
+    throw e;
+  }
 }
 
 async function speak(studio: Studio, shot: Shot, signal: AbortSignal) {
   const project = studio.peek();
   const by = voiceOf(project);
   const line = shot.line.trim();
-  const said = await askAi({ task: "voice", line, by }, signal);
+  const said = await read(line, by, signal);
   const clip = await importVoice(said.audio, said.type, project.id);
   const words = said.words.length
     ? withScriptSpelling(said.words, line)
@@ -118,13 +212,18 @@ async function draw(studio: Studio, shot: Shot, signal: AbortSignal) {
   );
 }
 
-/** Voice and draw whatever is still missing. One failure does not cost the others. */
-async function furnish(studio: Studio, signal: AbortSignal, onProgress: (m: Making) => void) {
+/**
+ * Voice what is still missing, and draw what was asked for. One failure does not cost the others.
+ * A planned shot only gets a drawn picture when it is in `fill`; the rest is the person's to show.
+ */
+async function furnish(studio: Studio, signal: AbortSignal, onProgress: (m: Making) => void, fill: ReadonlySet<string> | null = null) {
   const { shots, ...project } = studio.peek();
   const by = voiceOf({ ...project, shots });
   const jobs = [
-    ...shots.filter((s) => needsVoice(s, by)).map((s) => () => speak(studio, s, signal)),
-    ...shots.filter((s) => !s.clipId && !s.picture && s.pictureIdea).map((s) => () => draw(studio, s, signal)),
+    ...shots.filter((s) => (!fill || fill.has(s.id)) && needsVoice(s, by)).map((s) => () => speak(studio, s, signal)),
+    ...shots
+      .filter((s) => (s.role ? fill?.has(s.id) : !fill) && !s.clipId && !s.picture && s.pictureIdea)
+      .map((s) => () => draw(studio, s, signal)),
   ];
   const total = jobs.length;
   let done = 0;
@@ -192,16 +291,41 @@ export function useMaker() {
   return {
     making,
     stop: useCallback(() => abort.current?.abort(), []),
-    /** Idea or script in, whole reel out. */
-    make: useCallback(() => {
-      setMaking({ stage: "writing" });
-      return run(async (s, signal) => {
-        await direct(s, signal);
-        await furnish(s, signal, setMaking);
-      });
+    question: useCallback(() => {
+      setMaking({ stage: "asking" });
+      return run(question);
     }, [run]),
-    /** Bring voices and pictures up to date with the shots. */
+    /** Write the script, or change it the way `ask` says. */
+    script: useCallback(
+      (ask = "") => {
+        setMaking({ stage: "writing" });
+        return run((s, signal) => script(s, ask, signal));
+      },
+      [run],
+    ),
+    /** Turn the approved script into shots to film and an edit. */
+    plan: useCallback(() => {
+      setMaking({ stage: "planning" });
+      return run(plan);
+    }, [run]),
+    /** Bring voices, and pictures of older reels, up to date with the shots. */
     refresh: useCallback(() => run((s, signal) => furnish(s, signal, setMaking)), [run]),
+    /** Stand in for the shots the person does not want to film. */
+    fill: useCallback(
+      () =>
+        run(async (s, signal) => {
+          const empty = new Set(s.peek().shots.filter((x) => !isFilmed(x) && x.line.trim()).map((x) => x.id));
+          s.update((p) => ({
+            shots: p.shots.map((x) =>
+              !empty.has(x.id) || x.clipId || x.picture
+                ? x
+                : { ...x, role: "graphic" as const, graphic: x.graphic ?? (x.pictureIdea ? null : plainWords(x.line)) },
+            ),
+          }));
+          await furnish(s, signal, setMaking, empty);
+        }),
+      [run],
+    ),
     /** Another picture from the same idea. */
     redraw: useCallback((shot: Shot) => run((s, signal) => draw(s, shot, signal)), [run]),
     /** Change a graphic by asking. */

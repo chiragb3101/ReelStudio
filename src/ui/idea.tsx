@@ -1,10 +1,10 @@
 "use client";
 
-import { TONES, type Tone } from "@/core/types";
+import { useRef, useState } from "react";
+import { TONES, type Asset, type Brief, type Question, type Tone } from "@/core/types";
 import type { Making } from "@/state/maker";
 import { useStudio } from "@/state/studio";
-import { ActionBar, Button, Icon, Notice, StepHead } from "./kit";
-import { SceneThumb } from "./scene";
+import { ActionBar, Button, Icon, IconButton, Notice, Poster, StepHead, useBackGuard, useErrorText } from "./kit";
 
 const TONE_NAMES: Record<Tone, string> = {
   direct: "Straight to it",
@@ -15,15 +15,17 @@ const TONE_NAMES: Record<Tone, string> = {
   rally: "Get us moving",
 };
 
-/** Where a reel starts: one idea, and the app does the rest. */
+export const mediaAccept = "image/*,video/*,.mov,.mp4,.webm,.m4v";
+
+/** Where a reel starts: one idea, in the person's own words. */
 export function Idea({
   error,
-  onMake,
+  onNext,
   onWrite,
   onVideo,
 }: {
   error: string;
-  onMake: () => void;
+  onNext: () => void;
   onWrite: () => void;
   onVideo: () => void;
 }) {
@@ -31,25 +33,19 @@ export function Idea({
   const { idea, tone } = project;
   return (
     <div className="page">
-      <StepHead title="What’s your idea?" />
+      <StepHead title="What’s your reel about?" />
       <textarea
         aria-label="Your idea"
         rows={4}
         maxLength={4000}
         value={idea}
-        placeholder="Why your first hour decides your day"
+        placeholder="I built an app that plans my week"
         onChange={(e) => update({ idea: e.target.value })}
         className="field min-h-40 resize-none rounded-3xl! p-6! text-xl! leading-8"
       />
       <div role="group" aria-label="Tone" className="mt-4 flex flex-wrap gap-2">
         {TONES.map((t) => (
-          <button
-            type="button"
-            key={t}
-            aria-pressed={t === tone}
-            className="min-h-11 rounded-full bg-mist px-4 text-sm aria-pressed:bg-ink aria-pressed:text-white"
-            onClick={() => update({ tone: t })}
-          >
+          <button type="button" key={t} aria-pressed={t === tone} className="chip" onClick={() => update({ tone: t })}>
             {TONE_NAMES[t]}
           </button>
         ))}
@@ -65,47 +61,184 @@ export function Idea({
         </Button>
       </div>
       <ActionBar>
-        <Button variant="primary" size="lg" disabled={idea.trim().length < 3} onClick={onMake}>
-          Make my reel
+        <Button variant="primary" size="lg" disabled={idea.trim().length < 3} onClick={onNext}>
+          Next
         </Button>
       </ActionBar>
     </div>
   );
 }
 
-/** The reel filling in, scene by scene. Everything shown is really there. */
-export function MakingReel({ making, stop }: { making: Making; stop: () => void }) {
-  const { timeline } = useStudio();
-  const writing = making.stage === "writing";
-  const fraction = writing ? 0 : making.total ? making.done / making.total : 1;
+function Ask({ question, onAnswer }: { question: Question; onAnswer: (answer: string) => void }) {
+  const { options, answer } = question;
+  return (
+    <>
+      <div role="group" aria-label="Answers" className="grid gap-2">
+        {options.map((o) => (
+          <button
+            type="button"
+            key={o}
+            aria-pressed={o === answer}
+            className="min-h-14 rounded-2xl bg-mist px-5 py-3 text-left font-semibold aria-pressed:bg-ink aria-pressed:text-white"
+            onClick={() => onAnswer(o === answer ? "" : o)}
+          >
+            {o}
+          </button>
+        ))}
+      </div>
+      <textarea
+        aria-label="In your own words"
+        rows={2}
+        maxLength={1000}
+        placeholder="Or say it in your own words"
+        value={options.includes(answer) ? "" : answer}
+        onChange={(e) => onAnswer(e.target.value)}
+        className="field mt-3 resize-none"
+      />
+    </>
+  );
+}
+
+/** One thing of the person's own: add it, look at it, change it. */
+export function AssetPicker({ asset, primary = false }: { asset: Asset; primary?: boolean }) {
+  const { clips, attachAsset, removeAsset, importing } = useStudio();
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState("");
+  const errorText = useErrorText();
+  const clip = asset.clipId ? clips.get(asset.clipId) : undefined;
+  async function add(file: File) {
+    setError("");
+    try {
+      await attachAsset(asset.id, file, file.name);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  return (
+    <>
+      <input
+        ref={input}
+        hidden
+        type="file"
+        accept={mediaAccept}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void add(file);
+          e.target.value = "";
+        }}
+      />
+      {clip ? (
+        <div className="flex items-center gap-4 rounded-3xl bg-mist p-4">
+          <span className="block h-36 w-24 shrink-0 animate-pop overflow-hidden rounded-2xl">
+            <Poster clip={clip} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">Added</span>
+            <span className="block truncate text-sm text-soft">{clip.name}</span>
+          </span>
+          <IconButton label="Remove it" onClick={() => removeAsset(asset.id)}>
+            <Icon name="trash" />
+          </IconButton>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={importing}
+          onClick={() => input.current?.click()}
+          className={`grid min-h-56 w-full place-content-center justify-items-center gap-3 rounded-3xl p-6 font-semibold ${primary ? "bg-butter" : "bg-mist"}`}
+        >
+          {importing ? <span className="spinner" /> : <Icon name="upload" size={26} />}
+          {importing ? "Adding…" : "Add a picture or recording"}
+        </button>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+    </>
+  );
+}
+
+/** What only the person knows, one thing at a time. */
+export function Questions({ brief, error, onDone, onBack }: { brief: Brief; error: string; onDone: () => void; onBack: () => void }) {
+  const { update, importing } = useStudio();
+  const steps = [...brief.questions, ...brief.assets];
+  const at = Math.min(brief.at, steps.length - 1);
+  const question = brief.questions[at];
+  const asset = question ? undefined : brief.assets[at - brief.questions.length];
+  const last = at === steps.length - 1;
+  const change = (patch: Partial<Brief>) => update((p) => ({ brief: { ...(p.brief ?? brief), ...patch } }));
+  const back = () => (at > 0 ? change({ at: at - 1 }) : onBack());
+  useBackGuard(back);
+  const given = question ? !!question.answer.trim() : !!asset?.clipId;
   return (
     <div className="page">
-      <StepHead title="Making your reel" aside={writing ? "Writing" : `${making.done} of ${making.total}`} />
+      <div className="-mt-2 mb-4 -ml-3 flex items-center gap-1 text-sm text-soft">
+        <IconButton label="Back" onClick={back}>
+          <Icon name="back" />
+        </IconButton>
+        <span role="status" className="tabular-nums">
+          {at + 1} of {steps.length}
+        </span>
+      </div>
+      <div key={at} className="animate-rise">
+        <StepHead title={question?.text ?? asset?.name ?? "Ready to write"}>{asset?.why}</StepHead>
+        {question && (
+          <Ask
+            question={question}
+            onAnswer={(answer) =>
+              change({ questions: brief.questions.map((q, i) => (i === at ? { ...q, answer } : q)) })
+            }
+          />
+        )}
+        {asset && <AssetPicker asset={asset} primary />}
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      <ActionBar>
+        <Button
+          variant={given || last ? "primary" : "secondary"}
+          size="lg"
+          disabled={importing}
+          onClick={() => (last ? onDone() : change({ at: at + 1 }))}
+        >
+          {last ? "Write a draft" : given ? "Next" : asset ? "Not now" : "Skip"}
+        </Button>
+      </ActionBar>
+    </div>
+  );
+}
+
+const WORKING = {
+  asking: "Getting your questions ready",
+  writing: "Writing a draft",
+  planning: "Planning your shots",
+  making: "Filling your shots",
+};
+
+export function Working({ making, stop }: { making: Making; stop: () => void }) {
+  const title = WORKING[making.stage];
+  const fraction = making.stage === "making" && making.total ? making.done / making.total : null;
+  return (
+    <div className="page">
+      <StepHead title={title} aside={making.stage === "making" ? `${making.done} of ${making.total}` : undefined}>
+        {making.stage === "writing" && "Looking up facts too, if it needs any."}
+        {making.stage === "planning" && "A camera angle for every line."}
+      </StepHead>
       <div
         role="progressbar"
-        aria-label="Making your reel"
+        aria-label={title}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={writing ? undefined : Math.round(fraction * 100)}
+        aria-valuenow={fraction === null ? undefined : Math.round(fraction * 100)}
         className="mb-6 h-1 overflow-hidden rounded-full bg-rule"
       >
         <span
-          className={`block h-full rounded-full bg-ink transition-[width] duration-500 ${writing ? "w-1/4 animate-pulse" : ""}`}
-          style={writing ? undefined : { width: `${Math.max(4, fraction * 100)}%` }}
+          className={`block h-full rounded-full bg-ink transition-[width] duration-500 ${fraction === null ? "w-1/4 animate-pulse" : ""}`}
+          style={fraction === null ? undefined : { width: `${Math.max(4, fraction * 100)}%` }}
         />
       </div>
-      <ol aria-label="Scenes" className="grid grid-cols-3 gap-2">
-        {writing
-          ? Array.from({ length: 6 }, (_, i) => (
-              <li key={i} aria-hidden="true" className="aspect-9/16 animate-pulse rounded-2xl bg-mist" style={{ animationDelay: `${i * 150}ms` }} />
-            ))
-          : timeline.segments.map((s) => (
-              <li key={s.shot.id} className="aspect-9/16 animate-rise overflow-hidden rounded-2xl bg-stage" style={{ animationDelay: `${s.index * 80}ms` }}>
-                <span className="sr-only">{s.shot.line}</span>
-                {s.kind !== "clip" && <SceneThumb segment={s} className="size-full" />}
-              </li>
-            ))}
-      </ol>
+      <div aria-hidden="true" className="grid gap-3">
+        {[90, 70, 80, 55, 75].map((w, i) => (
+          <span key={i} className="block h-6 animate-pulse rounded-full bg-mist" style={{ width: `${w}%`, animationDelay: `${i * 150}ms` }} />
+        ))}
+      </div>
       <ActionBar>
         <Button size="lg" onClick={stop}>
           Stop

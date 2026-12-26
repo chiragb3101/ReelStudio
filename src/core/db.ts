@@ -44,7 +44,7 @@ export async function saveReel(
   const tx = (await db()).transaction(["projects", "clips"], "readwrite");
   const clips = tx.objectStore("clips");
   const projects = tx.objectStore("projects");
-  const used = new Set(project.shots.flatMap(mediaOf));
+  const used = new Set(mediaOf(project));
   const write = async () => {
     const there = await projects.get(project.id);
     if (there && there.updatedAt !== base) return "conflict";

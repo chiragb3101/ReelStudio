@@ -196,6 +196,9 @@
   .field {
     @apply block w-full rounded-2xl bg-mist px-4 py-3 text-base font-normal text-ink placeholder:text-soft;
   }
+  .chip {
+    @apply min-h-11 rounded-full bg-mist px-4 text-sm aria-pressed:bg-ink aria-pressed:text-white;
+  }
   .spinner {
     @apply inline-block size-4 animate-spin rounded-full border-[3px] border-current border-r-transparent;
   }

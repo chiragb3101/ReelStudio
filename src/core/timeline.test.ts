@@ -38,6 +38,14 @@ describe("buildTimeline", () => {
     const [s] = buildTimeline({ shots: [shot({ graphic, voice })] }, clips).segments;
     expect(s).toMatchObject({ kind: "scene", frames: 68, sound: { clipId: "b", start: 0 }, words });
   });
+  it("leaves the silence around a recorded voice out", () => {
+    const said = { ...voice, by: "me" as const, start: 0.5, end: 1.5 };
+    const [s] = buildTimeline({ shots: [shot({ role: "graphic", graphic, voice: said })] }, clips).segments;
+    expect(s).toMatchObject({ frames: 38, sound: { clipId: "b", start: 0.5 } });
+  });
+  it("leaves out planned shots nobody filmed yet", () => {
+    expect(buildTimeline({ shots: [shot({ role: "camera", graphic }), shot({ role: "asset", graphic })] }, clips).segments).toEqual([]);
+  });
   it("shows a scene without a voice, silently, with its words spread out", () => {
     const [s] = buildTimeline({ shots: [shot({ graphic, voice: { ...voice, clipId: "gone" } })] }, clips).segments;
     expect(s).toMatchObject({ kind: "scene", sound: null });

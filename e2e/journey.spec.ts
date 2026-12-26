@@ -82,7 +82,7 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   await expect(page.getByRole("button", { name: /^Shot \d, ready/ })).toHaveCount(2, { timeout: 30_000 });
   await page.getByRole("button", { name: /^Shot 3, empty/ }).click();
   await useCard(page);
-  await expect(page.getByText("All shots filmed").first()).toBeVisible();
+  await expect(page.getByText("All shots ready").first()).toBeVisible();
 
   await goTo(page, "Cut");
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue(HOOK);
