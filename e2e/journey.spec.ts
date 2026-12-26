@@ -40,7 +40,7 @@ async function watch(page: Page) {
 }
 
 /** Move on from a step that was not completed: no arc, no celebration. */
-async function skipTo(page: Page, step: "Cut" | "Finish") {
+async function skipTo(page: Page, step: "Film" | "Cut" | "Finish") {
   await page.getByRole("button", { name: `${step} it`, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: `${step} it` })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -256,4 +256,98 @@ test("an emptied script stays empty after a reload", async ({ page }) => {
   await page.waitForTimeout(700);
   await page.reload();
   await expect(line).toHaveValue("");
+});
+
+test("a second tab cannot delete footage", async ({ page, context }) => {
+  await page.goto("/");
+  const line = (p: Page) => p.getByRole("textbox", { name: "Line 1", exact: true });
+  const toWrite = (p: Page) => p.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /^Write/ }).click();
+  await line(page).fill("Two tabs.");
+  await goTo(page, "Film");
+  await expect(page.getByText("Saved on this device")).toBeAttached();
+  await page.waitForTimeout(700);
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
+  await upload(page, fixture("portrait.mp4"));
+  await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Saved on this device")).toBeAttached();
+
+  // The other tab is behind. Editing there keeps both versions.
+  await toWrite(other);
+  await line(other).fill("Two tabs, edited in the second.");
+  await expect(other.getByText(/changed in another tab/)).toBeVisible();
+  const reels = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((done) => {
+      const open = indexedDB.open("reelstudio");
+      open.onsuccess = () => done(open.result);
+    });
+    const all = <T,>(name: string) =>
+      new Promise<T[]>((done) => {
+        const get = db.transaction(name).objectStore(name).getAll();
+        get.onsuccess = () => done(get.result as T[]);
+      });
+    const clips = (await all<{ id: string }>("clips")).map((c) => c.id);
+    const used = (await all<{ shots: { clipId: string | null }[] }>("projects")).flatMap((p) => p.shots.map((s) => s.clipId));
+    db.close();
+    return { clips, used };
+  });
+  expect(reels.used).toHaveLength(2);
+  expect(reels.clips).toHaveLength(1);
+  for (const id of reels.clips) expect(reels.used).toContain(id);
+});
+
+test("coming back to a tab picks up what another tab saved", async ({ page, context }) => {
+  await page.goto("/");
+  const line = (p: Page) => p.getByRole("textbox", { name: "Line 1", exact: true });
+  await line(page).fill("First version.");
+  await page.waitForTimeout(900);
+  const other = await context.newPage();
+  await other.goto("/");
+  await line(other).fill("Second version.");
+  await other.waitForTimeout(900);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(line(page)).toHaveValue("Second version.");
+  await line(page).fill("Third version.");
+  await page.waitForTimeout(900);
+  await expect(page.getByText(/changed in another tab/)).toHaveCount(0);
+});
+
+test("Back closes what is open, even on the first screen", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.goto("/");
+  await page.getByRole("button", { name: "My reels" }).click();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Write it" })).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Line 1", exact: true }).fill("Camera line.");
+  await page.getByRole("button", { name: "Film it", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Script done" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Write it" })).toBeVisible();
+  await skipTo(page, "Film");
+  await page.waitForTimeout(700);
+
+  // Arriving again, straight into Film, with nothing behind it but another site.
+  await page.goto("about:blank");
+  await page.goto("/");
+  const camera = page.getByRole("dialog", { name: "Camera" });
+  await page.getByRole("button", { name: /^Record/ }).first().click();
+  await camera.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(camera.getByRole("button", { name: "Stop recording" })).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(3500);
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  for (const n of [1, 2]) {
+    await page.goBack();
+    await expect.poll(() => asked.length).toBe(n);
+    await page.waitForTimeout(200);
+    await expect(camera).toBeVisible();
+  }
 });

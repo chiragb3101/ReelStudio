@@ -47,6 +47,7 @@ export function Monitor({ playback }: { playback: Playback }) {
   const errorText = useErrorText();
   const playing = usePlayhead(playback, (s) => s.playing);
   const loading = usePlayhead(playback, (s) => s.loading);
+  const muted = usePlayhead(playback, (s) => s.muted);
   const second = usePlayhead(playback, (s) => Math.floor(s.frame / FPS));
   const { style } = project;
 
@@ -103,6 +104,11 @@ export function Monitor({ playback }: { playback: Playback }) {
         </span>
       </div>
 
+      {muted && !error && (
+        <p role="alert" className="mt-1 text-center text-sm font-semibold text-[#8f1c17]">
+          The sound of one shot wouldn’t load. Try replacing that video.
+        </p>
+      )}
       {error && (
         <p role="alert" className="mt-1 text-center text-sm font-semibold text-[#8f1c17]">
           {error}

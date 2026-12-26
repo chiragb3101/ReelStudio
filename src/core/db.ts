@@ -32,20 +32,30 @@ export async function listProjects(): Promise<Project[]> {
 /**
  * Store a reel together with footage it has gained, and drop footage it no longer uses.
  * One transaction: if anything fails, what was stored before is untouched.
+ * `base` is the `updatedAt` this tab last read or wrote. If another tab has saved since,
+ * nothing is written, because this tab cannot know which footage that version uses.
  */
-export async function saveReel(project: Project, added: readonly Clip[]): Promise<void> {
+export async function saveReel(
+  project: Project,
+  footage: readonly Clip[],
+  base: number | null,
+): Promise<"saved" | "conflict"> {
   const tx = (await db()).transaction(["projects", "clips"], "readwrite");
   const clips = tx.objectStore("clips");
+  const projects = tx.objectStore("projects");
   const used = new Set(project.shots.map((s) => s.clipId));
   const write = async () => {
-    for (const clip of added) await clips.put(clip);
-    await tx.objectStore("projects").put(project);
-    for (const key of await clips.index("project").getAllKeys(project.id)) {
-      if (!used.has(key)) await clips.delete(key);
-    }
+    const there = await projects.get(project.id);
+    if (there && there.updatedAt !== base) return "conflict";
+    const keys = await clips.index("project").getAllKeys(project.id);
+    for (const clip of footage) if (used.has(clip.id) && !keys.includes(clip.id)) await clips.put(clip);
+    await projects.put(project);
+    for (const key of keys) if (!used.has(key)) await clips.delete(key);
+    return "saved";
   };
+  let outcome: "saved" | "conflict";
   try {
-    await write();
+    outcome = await write();
   } catch (e) {
     try {
       tx.abort();
@@ -57,6 +67,11 @@ export async function saveReel(project: Project, added: readonly Clip[]): Promis
   }
   // A full disk can surface only here, when the transaction commits.
   await tx.done;
+  return outcome;
+}
+
+export async function getProject(id: string): Promise<Project | undefined> {
+  return (await db()).get("projects", id);
 }
 
 export async function loadClips(projectId: string): Promise<Clip[]> {

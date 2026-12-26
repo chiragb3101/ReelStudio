@@ -1,4 +1,4 @@
-import type { Project, Shot } from "./types";
+import type { Clip, Project, Shot } from "./types";
 
 export function newId(): string {
   // randomUUID only exists on secure origins; a LAN address on a phone is not one.
@@ -21,6 +21,19 @@ export function newShot(line = "", direction = ""): Shot {
     card: false,
     captions: null,
   };
+}
+
+/** The same reel under a new identity, sharing nothing in storage with the original. */
+export function copyReel(p: Project, footage: Iterable<Clip>): { project: Project; clips: Clip[] } {
+  const id = newId();
+  const ids = new Map<string, string>();
+  const clips = [...footage].map((c) => {
+    const copy = { ...c, id: newId(), projectId: id };
+    ids.set(c.id, copy.id);
+    return copy;
+  });
+  const shots = p.shots.map((s) => ({ ...s, clipId: s.clipId && (ids.get(s.clipId) ?? null) }));
+  return { project: { ...p, id, shots }, clips };
 }
 
 /** In the reel: has footage, or stands as a text card. */

@@ -7,6 +7,8 @@ export interface PlayerState {
   playing: boolean;
   loading: boolean;
   frame: number;
+  /** Some sound could not be read, so the preview is quieter than the reel should be. */
+  muted?: boolean;
 }
 
 /** Seconds of sound to have ready. */
@@ -176,7 +178,7 @@ export class Player {
     if (session) session.type = "playback";
     const resumed = this.audio.resume();
     const from = this.state.frame >= this.timeline.frames - 1 ? 0 : this.state.frame;
-    this.set({ playing: true, loading: true, frame: from });
+    this.set({ playing: true, loading: true, frame: from, muted: false });
 
     try {
       const segments = this.timeline.segments.filter((s) => s.startFrame + s.frames > from);
@@ -213,7 +215,10 @@ export class Player {
       }
       const buffer = await this.mix(s).catch(() => null);
       if (token !== this.playToken || this.dead || !this.state.playing) return;
-      if (!buffer) continue;
+      if (!buffer) {
+        this.set({ muted: true });
+        continue;
+      }
       const node = audio.createBufferSource();
       node.buffer = buffer;
       node.connect(audio.destination);

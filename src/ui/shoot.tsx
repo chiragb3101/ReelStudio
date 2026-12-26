@@ -246,7 +246,7 @@ export function ShootStep() {
           {all
             ? "Every shot is in. On to the edit."
             : full
-              ? `${full} down, ${list.length - full} to go to close this arc.`
+              ? `${full} down, ${list.length - full} to go${project.wins?.includes("shoot") ? "" : " to close this arc"}.`
               : "One line at a time. Retake it as often as you like."}
         </StepHead>
       </div>

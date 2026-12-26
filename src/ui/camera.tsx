@@ -225,6 +225,13 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
     close();
   }
   useBackGuard(exit);
+  const atRisk = phase === "recording" || phase === "review" || phase === "saving";
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [atRisk]);
   function reset() {
     setTake(undefined);
     setSilent(false);

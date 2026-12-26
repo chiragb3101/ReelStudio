@@ -454,7 +454,7 @@ export function CutStep() {
             compact
             meter={{ value: checked / segments.length, label: `${checked} of ${segments.length} checked` }}
           >
-            {watched ? "You’ve seen every shot. Happy with it?" : "It’s already joined up. Watch each shot to close this arc."}
+            {watched ? "You’ve seen every shot. Happy with it?" : `It’s already joined up. Watch each shot${project.wins?.includes("cut") ? "." : " to close this arc."}`}
           </StepHead>
         </div>
         <div className="flex min-w-0 grow flex-col">

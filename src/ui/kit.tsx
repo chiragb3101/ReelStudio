@@ -97,6 +97,12 @@ export function IconButton({
 }
 const guards: (() => void)[] = [];
 
+/** Gives Back an entry to use up, so it cannot leave the app while something is open. */
+function holdBack() {
+  if (!guards.length || history.state?.guard) return;
+  history.pushState({ ...history.state, guard: true }, "", location.href);
+}
+
 /** While mounted, the browser's Back button calls this instead of changing step. */
 export function useBackGuard(onBack: () => void) {
   const latest = useRef(onBack);
@@ -106,6 +112,7 @@ export function useBackGuard(onBack: () => void) {
   useEffect(() => {
     const guard = () => latest.current();
     guards.push(guard);
+    holdBack();
     return () => void guards.splice(guards.indexOf(guard), 1);
   }, []);
 }
@@ -113,6 +120,8 @@ export function useBackGuard(onBack: () => void) {
 export function guardBack(): boolean {
   const top = guards.at(-1);
   top?.();
+  // Still open, because the person chose to stay: hold the next Back too.
+  if (top) setTimeout(holdBack, 50);
   return !!top;
 }
 

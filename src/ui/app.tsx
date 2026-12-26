@@ -145,7 +145,7 @@ export function App() {
 
 function Shell() {
   const { advance } = useRewards();
-  const { project, ready, saveState, setStep, timeline, update, importing } = useStudio();
+  const { project, ready, saveState, setStep, timeline, update, importing, notice, dismissNotice } = useStudio();
   const wins = project.wins ?? [];
   const { step, id, shots } = project;
   const [menu, setMenu] = useState<"reels">();
@@ -161,8 +161,11 @@ function Shell() {
   useEffect(() => {
     if (!ready) return;
     if (lastId.current !== id) history.replaceState({ reelStep: step }, "", location.href);
-    else if (history.state?.reelStep !== step)
-      history.pushState({ reelStep: step }, "", location.href);
+    else if (history.state?.reelStep !== step) {
+      // Whatever held Back on the last step has closed; its entry becomes this step's.
+      if (history.state?.guard) history.replaceState({ reelStep: step }, "", location.href);
+      else history.pushState({ reelStep: step }, "", location.href);
+    }
     if (lastId.current) {
       const title = main.current?.querySelector("h1");
       if (title) {
@@ -179,7 +182,12 @@ function Shell() {
       if (!STEPS.includes(next)) return;
       if (guardBack()) {
         // Something was open on top: Back dealt with that, so stay on this step.
-        history.pushState({ reelStep: step }, "", location.href);
+        if (next !== step) history.pushState({ reelStep: step }, "", location.href);
+        return;
+      }
+      if (next === step) {
+        // Only used up the entry of something already closed. Go where Back was meant to.
+        if (!e.state.guard) history.back();
         return;
       }
       setLocked(undefined);
@@ -279,6 +287,20 @@ function Shell() {
         <div className="px-4 empty:hidden md:px-0">
           {warning && <Notice tone="error">{warning}</Notice>}
           {saveState === "failed" && <Notice tone="error">Couldn’t save. Keep this tab open.</Notice>}
+          {notice && (
+            <div className="rounded-3xl bg-white p-1 [&>div]:my-0">
+              <Notice
+                tone="info"
+                action={
+                  <IconButton label="Dismiss" onClick={dismissNotice}>
+                    <Icon name="close" />
+                  </IconButton>
+                }
+              >
+                {notice}
+              </Notice>
+            </div>
+          )}
           {locked && lockReason(locked) && (
             <div className="rounded-3xl bg-white p-1 [&>div]:my-0">
               <Notice
