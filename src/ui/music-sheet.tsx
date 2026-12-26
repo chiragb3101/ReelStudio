@@ -21,7 +21,7 @@ export function musicName(music: Music | null | undefined, name?: string): strin
 
 /** What plays under the voice. */
 export function MusicSheet({ close }: { close: () => void }) {
-  const { project, clips, ai, update, keepTrack } = useStudio();
+  const { project, clips, composes, update, keepTrack } = useStudio();
   const { makeTrack, tracking } = useWorkshop();
   const music = project.music ?? NONE;
   const input = useRef<HTMLInputElement>(null);
@@ -66,7 +66,7 @@ export function MusicSheet({ close }: { close: () => void }) {
                 onClick={() => set({ clipId: t === track ? null : t.id, ...kept })}
               />
             ))}
-            {ai && (
+            {composes && (
               <Row
                 icon="spark"
                 label={tracking ? "Composing…" : "Compose a track for this reel"}

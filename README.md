@@ -22,9 +22,26 @@ Open http://localhost:3000. Nothing needs configuring.
 
 To try it on a phone, use an `https` address. Browsers only allow the camera and video export on secure pages, so `http://192.168…` will not work.
 
-## Turn on AI
+## Use your own Claude or ChatGPT plan
 
-Copy `.env.example` to `.env.local` and add an [OpenRouter](https://openrouter.ai/keys) key. One key covers writing and animation (Claude), looking facts up on the web, stock voices (ElevenLabs), pictures (FLUX) and composed music (Lyria). Animation is the largest part: the app counts roughly 50 to 100 cents for a reel, more when you ask for many changes. Without a key those buttons are hidden and everything else works.
+Writing a reel by API costs real money, and most of it is the animation. If you already pay for Claude or ChatGPT, run ReelStudio on your computer and it writes on that plan instead:
+
+```bash
+npm run local
+```
+
+It opens http://localhost:3131. You need [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/codex) installed and signed in; My reels, Your own AI plan shows both, and can start the sign-in.
+
+- Questions, scripts with sources, shot plans, animation, chat and reviews run on the plan. They count towards its limits, and nothing is billed per reel. When a limit is reached, the app says until when.
+- Voices need `ELEVENLABS_API_KEY`. Pictures and composed music need `OPENROUTER_API_KEY`. Without them you read the lines yourself, and music is composed on the device. Put keys in `.env.local`.
+- ReelStudio runs the official programs and never sees your sign-in. They get no tools except web search, none of the keys above, and an empty folder that is deleted afterwards.
+- It listens only on this computer, so a phone cannot open it. Film on the phone and upload the clips. Reels made on a hosted copy stay in that browser.
+- **It is for you alone.** Anthropic [does not allow](https://code.claude.com/docs/en/legal-and-compliance) an app to route other people's requests through a plan, so a hosted copy never uses one and needs the keys below.
+- Models: `CLAUDE_PLAN_MODEL`, `CLAUDE_PLAN_SCENE_MODEL` and `CHATGPT_PLAN_MODEL`.
+
+## Turn on AI for a hosted copy
+
+Copy `.env.example` to `.env.local` and add an [OpenRouter](https://openrouter.ai/keys) key. One key covers writing and animation (Claude), looking facts up on the web, stock voices (ElevenLabs, unless you add your own account below), pictures (FLUX) and composed music (Lyria). Animation is the largest part: the app counts roughly 50 to 100 cents for a reel, more when you ask for many changes. Without a key those buttons are hidden and everything else works.
 
 You pay for what visitors generate, so:
 
@@ -35,9 +52,9 @@ You pay for what visitors generate, so:
 
 - Keep some credit in the account. OpenRouter holds back the most each running request could cost, so a nearly empty account refuses animations that would have been affordable.
 
-### Copying your own voice
+### ElevenLabs
 
-Add an [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key as `ELEVENLABS_API_KEY`, on a plan that includes instant voice cloning, and people can have unsaid lines read in their own voice. Without it the option is hidden.
+Add an [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key as `ELEVENLABS_API_KEY`. Stock voices are then read on that account, and fall back to OpenRouter when its letters for the month are used up. On a plan that includes instant voice cloning, people can also have unsaid lines read in their own voice. Without the key that option is hidden.
 
 - They read aloud a consent sentence and five fresh words. The server checks that one person read that text, and little else, before copying anything.
 - ElevenLabs bills you by the letter. Set a credit limit on the key as well; `AI_CENTS_PER_DAY` counts an estimate.
@@ -56,7 +73,7 @@ Until Meta has reviewed the app, only people with a role in it can connect. Ever
 
 ## Host it
 
-Any host that runs Next.js works, including serverless. The server only serves the page and `/api/ai`. Footage is edited on the device. When AI is used, ideas, answers, chat, script lines and words heard in a take go through the server to OpenRouter. So do small still frames: of an animation when it is checked, with a grey figure for you but with your own screenshot if the shot has one; of a take when you ask how it was; and of the whole reel when you ask for a review. The finished video passes through only when you post it to Instagram. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
+Any host that runs Next.js works, including serverless. The server only serves the page and its `/api` routes. Footage is edited on the device. When AI is used, ideas, answers, chat, script lines and words heard in a take go through the server to OpenRouter. So do small still frames: of an animation when it is checked, with a grey figure for you but with your own screenshot if the shot has one; of a take when you ask how it was; and of the whole reel when you ask for a review. The finished video passes through only when you post it to Instagram. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
 
 ## How it works
 
@@ -82,6 +99,7 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/app/api/ai/route.ts` | The AI endpoint. Checks origin, input and limits. |
 | `src/app/api/voice/route.ts` | Copies and deletes a person's own voice. |
 | `src/app/api/instagram/` | Connects an account, finds songs and posts. |
+| `src/server/own-plan.ts`, `scripts/local.mjs` | Write on your own Claude or ChatGPT plan, on your own computer only. |
 | `src/server/` | Prompts, limits and the calls to OpenRouter, ElevenLabs and Instagram. |
 
 ### Animation is code, and it is locked in

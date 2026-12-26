@@ -41,7 +41,7 @@ describe("/api/ai", () => {
     vi.stubEnv("OPENROUTER_API_KEY", "");
     const fetchMock = reply("{}");
     vi.stubGlobal("fetch", fetchMock);
-    expect(await GET().json()).toEqual({ available: false, copiesVoices: false });
+    expect(await (await GET(new Request("https://reel.test/api/ai"))).json()).toEqual({ available: false, copiesVoices: false, composes: false, local: false });
     expect((await ask(draft)).status).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
   });

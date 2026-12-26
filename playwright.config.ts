@@ -25,6 +25,6 @@ export default defineConfig({
     command: `npx next start -p ${PORT}`,
     port: PORT,
     // The journey must work for someone who configured nothing.
-    env: { OPENROUTER_API_KEY: "" },
+    env: { OPENROUTER_API_KEY: "", ELEVENLABS_API_KEY: "" },
   },
 });
