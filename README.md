@@ -37,7 +37,21 @@ It opens http://localhost:3131. You need [Claude Code](https://code.claude.com/d
 - ReelStudio runs the official programs and never sees your sign-in. They get no tools except web search, none of the keys above, and an empty folder that is deleted afterwards.
 - It listens only on this computer, so a phone cannot open it. Film on the phone and upload the clips. Reels made on a hosted copy stay in that browser.
 - **It is for you alone.** Anthropic [does not allow](https://code.claude.com/docs/en/legal-and-compliance) an app to route other people's requests through a plan, so a hosted copy never uses one and needs the keys below.
-- Models: `CLAUDE_PLAN_MODEL`, `CLAUDE_PLAN_SCENE_MODEL` and `CHATGPT_PLAN_MODEL`.
+- Models, with `npm run local`: `CLAUDE_PLAN_MODEL`, `CLAUDE_PLAN_SCENE_MODEL` and `CHATGPT_PLAN_MODEL`.
+
+### As a Mac app
+
+The same thing in a window of its own, with no terminal or Node needed:
+
+```bash
+npm run desktop
+```
+
+This writes `ReelStudio-<version>-arm64.dmg` (Apple silicon) and `-x64.dmg` (Intel) to `build/desktop`. Keys for ElevenLabs and OpenRouter are added inside the app, under My reels, Your own AI plan. They are encrypted, with the secret in the macOS keychain. Nobody's keys are built into the app: the build ships only the server, and stops if it finds an `.env` file.
+
+- It is **not signed with an Apple Developer certificate**, so macOS blocks a downloaded copy the first time. Open it once, then allow it in System Settings, Privacy & Security, Open Anyway.
+- It does not update itself. A new version replaces the old app, and reels stay.
+- Before offering it to the public, ask Anthropic whether an app you distribute may run Claude Code for its users. Their terms do not say.
 
 ## Turn on AI for a hosted copy
 
@@ -100,6 +114,7 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/app/api/voice/route.ts` | Copies and deletes a person's own voice. |
 | `src/app/api/instagram/` | Connects an account, finds songs and posts. |
 | `src/server/own-plan.ts`, `scripts/local.mjs` | Write on your own Claude or ChatGPT plan, on your own computer only. |
+| `desktop/` | The Mac app: a window, the server beside it, and saved keys. |
 | `src/server/` | Prompts, limits and the calls to OpenRouter, ElevenLabs and Instagram. |
 
 ### Animation is code, and it is locked in
