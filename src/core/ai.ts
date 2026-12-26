@@ -1,7 +1,7 @@
 import { aiResults, type AiRequest, type AiResult } from "./ai-contract";
 import { UserError } from "./media";
 
-/** Ask the server's writing assistant. Throws UserError with a readable message. */
+/** Ask the server's AI for something. Throws UserError with a readable message. */
 export async function askAi<R extends AiRequest>(
   request: R,
   signal?: AbortSignal,
@@ -16,7 +16,7 @@ export async function askAi<R extends AiRequest>(
     });
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new UserError("We couldn't reach the writing assistant. Check your connection.");
+    throw new UserError("We couldn't reach the server. Check your connection and try again.");
   }
   const body = (await response.json().catch(() => null)) as
     | { result?: unknown; error?: string }
@@ -24,7 +24,7 @@ export async function askAi<R extends AiRequest>(
   const parsed = aiResults[request.task].safeParse(body?.result);
   if (!response.ok || !parsed.success) {
     throw new UserError(
-      body?.error ?? "The writing assistant didn't answer properly. Try again, or write it yourself.",
+      body?.error ?? "That didn't come back properly. Try again in a minute.",
     );
   }
   return parsed.data as AiResult<R["task"]>;

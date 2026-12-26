@@ -1,4 +1,4 @@
-import type { Clip, Project, Shot } from "./types";
+import type { Clip, Project, Shot, VoiceName } from "./types";
 
 export function newId(): string {
   // randomUUID only exists on secure origins; a LAN address on a phone is not one.
@@ -32,13 +32,49 @@ export function copyReel(p: Project, footage: Iterable<Clip>): { project: Projec
     ids.set(c.id, copy.id);
     return copy;
   });
-  const shots = p.shots.map((s) => ({ ...s, clipId: s.clipId && (ids.get(s.clipId) ?? null) }));
+  const moved = (old: string | null | undefined) => (old && ids.get(old)) || null;
+  const shots = p.shots.map((s) => {
+    const voice = moved(s.voice?.clipId);
+    return {
+      ...s,
+      clipId: moved(s.clipId),
+      picture: moved(s.picture),
+      voice: s.voice && voice ? { ...s.voice, clipId: voice } : null,
+    };
+  });
   return { project: { ...p, id, shots }, clips };
 }
 
-/** In the reel: has footage, or stands as a text card. */
+/** Every stored file a shot uses. */
+export function mediaOf(s: Shot): string[] {
+  return [s.clipId, s.voice?.clipId, s.picture].filter((id) => !!id) as string[];
+}
+
+/** The same shot without files that are not there. */
+export function withoutLost(s: Shot, there: { has: (id: string) => boolean }): Shot {
+  const next = { ...s };
+  if (s.clipId && !there.has(s.clipId)) Object.assign(next, { clipId: null, trimStart: 0, trimEnd: 0, captions: null });
+  if (s.voice && !there.has(s.voice.clipId)) next.voice = null;
+  if (s.picture && !there.has(s.picture)) next.picture = null;
+  return next;
+}
+
+/** The app has something to show for this shot, or a picture on its way. */
+export function hasScene(s: Shot): boolean {
+  return !!(s.graphic || s.picture || s.voice || s.pictureIdea);
+}
+
+/** In the reel: has footage, a made scene, or stands as a text card. */
 export function isFilmed(s: Shot): boolean {
-  return !!s.clipId || (s.card && !!s.line.trim());
+  return !!s.clipId || (!!s.line.trim() && (s.card || hasScene(s)));
+}
+
+export const voiceOf = (p: Project): VoiceName => p.voice ?? "sarah";
+
+/** A made scene that should be read out but is not, or no longer says what is written. */
+export function needsVoice(s: Shot, by: VoiceName): boolean {
+  const heard = hasScene(s) && (!s.clipId || s.voiceOver);
+  return !!heard && !!s.line.trim() && (s.voice?.line !== s.line || s.voice.by !== by);
 }
 
 export function newProject(): Project {

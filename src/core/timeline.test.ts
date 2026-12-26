@@ -31,6 +31,29 @@ describe("buildTimeline", () => {
     expect(t.segments[0].kind).toBe("card");
     expect(t.seconds).toBeGreaterThanOrEqual(1.6);
   });
+  const graphic = { kind: "words" as const, title: "Raise it", items: [], prefix: "", suffix: "" };
+  const words = [{ text: "Raise", start: 0.1, end: 0.4 }];
+  const voice = { clipId: "b", words, line: "A line to say", by: "sarah" as const };
+  it("makes a scene last as long as its voice, plus a breath", () => {
+    const [s] = buildTimeline({ shots: [shot({ graphic, voice })] }, clips).segments;
+    expect(s).toMatchObject({ kind: "scene", frames: 68, sound: { clipId: "b", start: 0 }, words });
+  });
+  it("shows a scene without a voice, silently, with its words spread out", () => {
+    const [s] = buildTimeline({ shots: [shot({ graphic, voice: { ...voice, clipId: "gone" } })] }, clips).segments;
+    expect(s).toMatchObject({ kind: "scene", sound: null });
+    expect(s.words).toHaveLength(4);
+  });
+  it("puts footage in place of a scene, under either sound", () => {
+    const filmed = shot({ graphic, voice, clipId: "a", trimStart: 1, trimEnd: 4 });
+    const own = buildTimeline({ shots: [filmed] }, clips).segments[0];
+    expect(own).toMatchObject({ kind: "clip", frames: 90, sound: { clipId: "a", start: 1 } });
+    const over = buildTimeline({ shots: [{ ...filmed, voiceOver: true }] }, clips).segments[0];
+    expect(over).toMatchObject({ kind: "clip", frames: 68, sourceStart: 1, sourceEnd: 4, sound: { clipId: "b", start: 0 } });
+  });
+  it("tells a shot how the next one arrives", () => {
+    const t = buildTimeline({ shots: [shot({ graphic }), shot({ graphic, transition: "wipe" })] }, clips);
+    expect(t.segments.map((s) => s.leaves)).toEqual(["wipe", "cut"]);
+  });
   it("survives a trim that is inside out", () => {
     const t = buildTimeline({ shots: [shot({ clipId: "a", trimStart: 4, trimEnd: 2 })] }, clips);
     expect(t.frames).toBeGreaterThan(0);

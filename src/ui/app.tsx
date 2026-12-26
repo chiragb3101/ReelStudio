@@ -129,14 +129,14 @@ export function App() {
 
 function Shell() {
   const { advance } = useRewards();
-  const { project, ready, saveState, setStep, timeline, update, importing, notice, dismissNotice } = useStudio();
+  const { project, session, ready, saveState, setStep, timeline, update, importing, notice, dismissNotice } = useStudio();
   const wins = project.wins ?? [];
-  const { step, id, shots } = project;
+  const { step, shots } = project;
   const [menu, setMenu] = useState<"reels">();
   const [warning, setWarning] = useState<string | null>(null);
   const [locked, setLocked] = useState<Step>();
   const main = useRef<HTMLElement>(null);
-  const lastId = useRef<string>(null);
+  const lastSession = useRef<number>(null);
   const canShoot = shots.some((s) => s.line.trim() || s.clipId);
   const canCut = timeline.frames > 0;
   useEffect(() => {
@@ -144,22 +144,22 @@ function Shell() {
   }, []);
   useEffect(() => {
     if (!ready) return;
-    if (lastId.current !== id) history.replaceState({ reelStep: step }, "", location.href);
+    if (lastSession.current !== session) history.replaceState({ reelStep: step }, "", location.href);
     else if (history.state?.reelStep !== step) {
       // Whatever held Back on the last step has closed; its entry becomes this step's.
       if (history.state?.guard) history.replaceState({ reelStep: step }, "", location.href);
       else history.pushState({ reelStep: step }, "", location.href);
     }
-    if (lastId.current) {
+    if (lastSession.current !== null) {
       const title = main.current?.querySelector("h1");
       if (title) {
         title.tabIndex = -1;
         title.focus({ preventScroll: true });
       }
     }
-    lastId.current = id;
+    lastSession.current = session;
     window.scrollTo(0, 0);
-  }, [ready, id, step]);
+  }, [ready, session, step]);
   useEffect(() => {
     function back(e: PopStateEvent) {
       const next: Step = e.state?.reelStep;
@@ -278,7 +278,7 @@ function Shell() {
               </Notice>
           )}
         </div>
-        <StepView key={id} />
+        <StepView key={session} />
       </main>
       {menu === "reels" && <Reels close={() => setMenu(undefined)} />}
     </div>

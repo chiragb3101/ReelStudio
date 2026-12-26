@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LANGUAGES, type ListenProgress } from "@/core/listen";
-import { isFilmed, newShot } from "@/core/project";
+import { hasScene, isFilmed, newShot } from "@/core/project";
 import type { Clip, Shot } from "@/core/types";
 import { useStudio } from "@/state/studio";
 import {
@@ -19,6 +19,7 @@ import {
 } from "./kit";
 import { Camera } from "./camera";
 import { useRewards } from "./rewards";
+import { SceneThumb } from "./scene";
 
 const accept = "video/*,.mov,.mp4,.webm,.m4v";
 
@@ -147,7 +148,7 @@ function OneTake({ close }: { close: () => void }) {
 }
 
 export function ShootStep() {
-  const { project, clips, update, updateShot, attachClip, removeClip, peek, importing, focusShot, setFocusShot } =
+  const { project, clips, update, updateShot, attachClip, removeClip, peek, timeline, importing, focusShot, setFocusShot } =
     useStudio();
   const { cheer, advance: moveOn } = useRewards();
   const list = project.shots;
@@ -226,6 +227,8 @@ export function ShootStep() {
   const busy = jobs[active.id] === "busy";
   const card = active.card && !!active.line.trim();
   const filled = isFilmed(active);
+  const scene = !active.clipId && hasScene(active) ? timeline.segments.find((s) => s.shot.id === active.id) : undefined;
+  const madeSome = list.some(hasScene);
   const all = full === list.length;
   /** Picks a thing to do from the sheet, which gets out of the way first. */
   const then = (act: () => void) => () => {
@@ -257,7 +260,7 @@ export function ShootStep() {
           e.target.value = "";
         }}
       />
-      <StepHead title="Film it" aside={all ? "All shots filmed" : `${full} of ${list.length}`} />
+      <StepHead title="Film it" aside={all ? (madeSome ? "All shots ready" : "All shots filmed") : `${full} of ${list.length}`} />
       <section
         key={active.id}
         aria-label={`Shot ${n}`}
@@ -296,11 +299,16 @@ export function ShootStep() {
           </p>
         ) : (
           !preview && (
-            <div className="my-auto">
-              <p className="pr-8 font-display text-[28px] leading-9 font-bold wrap-anywhere">
-                {active.line || "Add your video"}
-              </p>
-              {active.direction && <p className="mt-3 text-sm text-umber">{active.direction}</p>}
+            <div className={`my-auto ${scene ? "flex items-center gap-6 pt-8" : ""}`}>
+              {scene && <SceneThumb segment={scene} className="w-28 shrink-0 rounded-2xl md:w-40" />}
+              <div className="min-w-0">
+                <p
+                  className={`font-display font-bold wrap-anywhere ${scene ? "text-xl leading-7" : "pr-8 text-[28px] leading-9"}`}
+                >
+                  {active.line || "Add your video"}
+                </p>
+                {active.direction && <p className="mt-3 text-sm text-umber">{active.direction}</p>}
+              </div>
             </div>
           )
         )}
@@ -312,6 +320,7 @@ export function ShootStep() {
         >
           {list.map((s, i) => {
             const clip = s.clipId ? clips.get(s.clipId) : undefined;
+            const made = !clip && hasScene(s) ? timeline.segments.find((x) => x.shot.id === s.id) : undefined;
             return (
               <li key={s.id} className="shrink-0">
                 <button
@@ -326,6 +335,8 @@ export function ShootStep() {
                     <span className="size-full animate-pop">
                       <Poster clip={clip} />
                     </span>
+                  ) : made ? (
+                    <SceneThumb segment={made} className="size-full" />
                   ) : isFilmed(s) ? (
                     <Icon name="text" />
                   ) : (
@@ -348,6 +359,12 @@ export function ShootStep() {
         )}
       </div>
       <ActionBar>
+        {scene && !busy && (
+          <Button size="lg" onClick={() => setCamera(true)}>
+            <span aria-hidden="true" className="size-3 rounded-full bg-rec" />
+            Film this
+          </Button>
+        )}
         {filled || (busy && all) ? (
           <Button variant={all ? "primary" : "secondary"} size="lg" disabled={importing} onClick={() => moveOn("cut")}>
             Cut it
@@ -367,8 +384,8 @@ export function ShootStep() {
         )}
       </ActionBar>
       <Dialog open={sheet === "more"} title={`Shot ${n}`} onClose={() => setSheet(null)}>
-        {filled && !card && <Row icon="camera" label="Retake" onClick={then(() => setCamera(true))} />}
-        {filled && !card && <Row icon="upload" label="Upload another" onClick={then(() => pick(active))} />}
+        {filled && !card && <Row icon="camera" label={scene ? "Film this shot" : "Retake"} onClick={then(() => setCamera(true))} />}
+        {filled && !card && <Row icon="upload" label={scene ? "Upload a clip instead" : "Upload another"} onClick={then(() => pick(active))} />}
         {card && (
           <Row
             icon="camera"

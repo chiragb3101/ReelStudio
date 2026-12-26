@@ -21,6 +21,34 @@ export interface Captions {
   line: string;
 }
 
+export const GRAPHICS = ["words", "number", "list", "versus", "chart", "flow"] as const;
+export type GraphicKind = (typeof GRAPHICS)[number];
+
+/** A motion graphic as data. `graphics.ts` decides how it looks and moves; no model writes code. */
+export interface Graphic {
+  kind: GraphicKind;
+  title: string;
+  /** What each part says. `value` counts for numbers and charts only. */
+  items: { text: string; value: number }[];
+  /** Around the values, such as "$" and "%". */
+  prefix: string;
+  suffix: string;
+}
+
+export const TRANSITIONS = ["cut", "zoom", "wipe", "fade"] as const;
+export type Transition = (typeof TRANSITIONS)[number];
+
+export const VOICES = ["sarah", "george", "jessica", "brian"] as const;
+export type VoiceName = (typeof VOICES)[number];
+
+export interface Voice {
+  clipId: string;
+  words: Word[];
+  /** What was read out, and by whom. The line may have changed since. */
+  line: string;
+  by: VoiceName;
+}
+
 export interface Shot {
   id: string;
   /** What is said on camera. */
@@ -37,6 +65,21 @@ export interface Shot {
   /** Shown as a full-screen text card when there is no clip. */
   card: boolean;
   captions: Captions | null;
+  /*
+   * What the app made for this shot. Without a clip these are the scene itself; with one,
+   * the graphic sits over the footage. Missing on older reels.
+   */
+  graphic?: Graphic | null;
+  voice?: Voice | null;
+  picture?: string | null;
+  /** What to draw, signed by the server that wrote it. */
+  pictureIdea?: { prompt: string; sig: string } | null;
+  /** Words worth stressing in the captions. */
+  emphasis?: string[];
+  /** How this shot arrives. */
+  transition?: Transition;
+  /** Over a clip: hear the made voice instead of the clip's own sound. */
+  voiceOver?: boolean;
 }
 
 export const CAPTION_LOOKS = ["marker", "block", "plain"] as const;
@@ -78,14 +121,18 @@ export interface Project {
   cover: Cover;
   /** Null until the person writes some; the script stands in. */
   postText: string | null;
+  /** Who reads the script. */
+  voice?: VoiceName;
   /** Steps completed at least once; each earned its sticker. Missing on older reels. */
   wins?: Step[];
   /** Shots played back in Cut, by id. */
   checked?: string[];
 }
 
+/** Stored media: footage, or a voice or picture the app made. */
 export interface Clip {
   id: string;
+  kind?: "video" | "voice" | "picture";
   projectId: string;
   blob: Blob;
   name: string;

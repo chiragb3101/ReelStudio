@@ -4,8 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { retime, wordsWithin } from "@/core/captions";
 import { captionByHand, LANGUAGES } from "@/core/listen";
 import type { Segment } from "@/core/timeline";
-import { FPS, MAX_REEL_SECONDS, type CaptionLook, type Shot, type Word } from "@/core/types";
+import { FPS, MAX_REEL_SECONDS, type CaptionLook, type Shot, type VoiceName, type Word } from "@/core/types";
+import { hasScene, needsVoice, voiceOf } from "@/core/project";
+import { ACCENTS as MADE_ACCENTS, useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
+import { GraphicSheet } from "./graphic-sheet";
 import {
   ActionBar,
   Button,
@@ -18,18 +21,27 @@ import {
   StepHead,
   timecode,
   Toggle,
+  useErrorText,
 } from "./kit";
 import { Monitor, usePlayback, usePlayhead, type Playback } from "./player";
 import { useRewards } from "./rewards";
+import { SceneThumb } from "./scene";
 import { Trim } from "./trim";
 import { useListening } from "./use-listening";
 
 const ACCENTS = [
-  { value: "#FFDC32", name: "Yellow" },
-  { value: "#7CF29C", name: "Green" },
-  { value: "#7FD4FF", name: "Blue" },
-  { value: "#FF9BC2", name: "Pink" },
+  { value: MADE_ACCENTS.yellow, name: "Yellow" },
+  { value: MADE_ACCENTS.green, name: "Green" },
+  { value: MADE_ACCENTS.blue, name: "Blue" },
+  { value: MADE_ACCENTS.pink, name: "Pink" },
   { value: "#FFFFFF", name: "White" },
+];
+
+const VOICE_NAMES: { value: VoiceName; label: string }[] = [
+  { value: "sarah", label: "Sarah" },
+  { value: "george", label: "George" },
+  { value: "jessica", label: "Jessica" },
+  { value: "brian", label: "Brian" },
 ];
 
 function Filmstrip({
@@ -74,6 +86,8 @@ function Filmstrip({
                     </span>
                   ))}
                 </span>
+              ) : s.kind === "scene" ? (
+                <SceneThumb segment={s} className="size-full" />
               ) : (
                 <span className="grid h-full place-items-center overflow-hidden bg-butter px-2 text-xs leading-tight">
                   <span className="line-clamp-2">{s.shot.line}</span>
@@ -137,13 +151,13 @@ function CaptionText({ shot }: { shot: Shot }) {
 
 type Tool = "words" | "trim" | "shot";
 
-/** Keeps an emptied card in the reel while it is being retyped. */
+/** What a card shows or a made voice says. Keeps an emptied card in the reel while it is being retyped. */
 function CardText({ shot }: { shot: Shot }) {
   const { updateShot } = useStudio();
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <label>
-      <span className="sr-only">Text on the card</span>
+      <span className="sr-only">{hasScene(shot) ? "What is said" : "Text on the card"}</span>
       <textarea
         rows={3}
         value={draft ?? shot.line}
@@ -163,7 +177,11 @@ function ShotPanel({
   shot,
   onTrim,
   onMove,
+  onGraphic,
+  onRedraw,
 }: {
+  onGraphic: () => void;
+  onRedraw: (() => void) | null;
   onMove: () => void;
   tool: Tool;
   shot: Shot;
@@ -172,7 +190,7 @@ function ShotPanel({
   const { clips, project, update, updateShot, setStep, setFocusShot } = useStudio();
   const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
   const at = project.shots.findIndex((s) => s.id === shot.id);
-  const filmed = (s: Shot) => (s.clipId && clips.has(s.clipId)) || s.card;
+  const filmed = (s: Shot) => (s.clipId && clips.has(s.clipId)) || s.card || hasScene(s);
   const swap = (by: 1 | -1) => {
     // Step over shots that are not in the cut, so one press always moves it visibly.
     let to = at + by;
@@ -189,7 +207,7 @@ function ShotPanel({
   const tall = clip && clip.width / clip.height < 9 / 16 - 0.02;
 
   if (tool === "words")
-    return clip ? (
+    return clip && !(shot.voiceOver && shot.voice) ? (
       <CaptionText shot={shot} />
     ) : (
       <CardText shot={shot} />
@@ -206,7 +224,7 @@ function ShotPanel({
         }}
       />
     ) : (
-      <p className="py-4 text-center text-soft">Text cards time themselves.</p>
+      <p className="py-4 text-center text-soft">{hasScene(shot) ? "Scenes last as long as the voice." : "Text cards time themselves."}</p>
     );
   return (
     <div className="grid gap-4">
@@ -234,7 +252,19 @@ function ShotPanel({
           )}
         </div>
       )}
+      {clip && shot.voice && (
+        <Toggle
+          label="Keep the made voice"
+          checked={!!shot.voiceOver}
+          onChange={(voiceOver) => updateShot(shot.id, { voiceOver })}
+        />
+      )}
       <div>
+        {(clip || hasScene(shot)) && <Row icon="spark" label={shot.graphic ? "Change the graphic" : "Add a graphic"} onClick={onGraphic} />}
+        {onRedraw && <Row icon="flip" label={shot.picture ? "Try another picture" : "Add a picture"} onClick={onRedraw} />}
+        {!clip && shot.picture && (
+          <Row icon="close" label="Remove the picture" onClick={() => updateShot(shot.id, { picture: null, pictureIdea: null, ...(shot.graphic ? {} : { graphic: { kind: "words", title: shot.line, items: [], prefix: "", suffix: "" } }) })} />
+        )}
         {others[0]?.id !== shot.id && <Row icon="back" label="Move earlier" onClick={() => swap(-1)} />}
         {others.at(-1)?.id !== shot.id && <Row icon="arrow" label="Move later" onClick={() => swap(1)} />}
         <Row
@@ -251,11 +281,19 @@ function ShotPanel({
 }
 
 function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) {
-  const { project, update } = useStudio();
+  const { project, ai, update } = useStudio();
   const { style } = project;
   const set = (patch: Partial<typeof style>) => update((p) => ({ style: { ...p.style, ...patch } }));
   return (
     <div className="grid gap-4">
+      {ai && project.shots.some((s) => s.voice) && (
+        <Segmented<VoiceName>
+          label="Voice"
+          value={voiceOf(project)}
+          options={VOICE_NAMES}
+          onChange={(voice) => update({ voice })}
+        />
+      )}
       <Toggle label="Show captions" checked={style.captionsOn} onChange={(captionsOn) => set({ captionsOn })} />
       {style.captionsOn && (
         <Segmented<CaptionLook>
@@ -344,7 +382,12 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
 }
 
 export function CutStep() {
-  const { project, clips, timeline, setStep, update } = useStudio();
+  const { project, clips, timeline, ai, importing, setStep, update } = useStudio();
+  const maker = useMaker();
+  const [graphicOpen, setGraphicOpen] = useState(false);
+  const [making, setMaking] = useState("");
+  const [makeError, setMakeError] = useState("");
+  const errorText = useErrorText();
   const { cheer, advance } = useRewards();
   const [tool, setTool] = useState<Tool | "style">("words");
   const playback = usePlayback();
@@ -407,6 +450,7 @@ export function CutStep() {
     project.shots.some(
       (s) =>
         s.clipId &&
+        !s.voiceOver &&
         clips.get(s.clipId)?.hasAudio &&
         (!s.captions || s.captions.source === "estimated"),
     );
@@ -421,6 +465,35 @@ export function CutStep() {
     void run((s) => redo || !byHand(s));
   };
   const wordless = project.shots.some((s) => s.clipId && clips.get(s.clipId)?.hasAudio && !s.captions?.words.length);
+
+  /** Something the app makes while the person stays here. */
+  const work = async (label: string, job: () => Promise<boolean>) => {
+    setMaking(label);
+    setMakeError("");
+    try {
+      await job();
+    } catch (e) {
+      setMakeError(errorText(e));
+    } finally {
+      setMaking("");
+    }
+  };
+  const mute = project.shots.filter((s) => needsVoice(s, voiceOf(project)));
+  const blank = project.shots.filter((s) => !s.clipId && !s.picture && s.pictureIdea);
+  const unedited = segments.length > 0 && segments.every((s) => !hasScene(s.shot)) && project.shots.some((s) => s.line.trim());
+  const offer = !ai
+    ? null
+    : mute.length
+      ? {
+          text: mute.some((s) => s.voice) ? "The voice is out of date." : "Some scenes have no voice yet.",
+          label: "Update voice",
+          run: () => work("Recording the voice…", maker.refresh),
+        }
+      : blank.length
+        ? { text: "Some pictures are missing.", label: "Add them", run: () => work("Making pictures…", maker.refresh) }
+        : unedited
+          ? { text: "Add graphics, zooms and transitions.", label: "Edit it for me", run: () => work("Editing your reel…", maker.make) }
+          : null;
 
   if (!selected) {
     return (
@@ -449,6 +522,26 @@ export function CutStep() {
             selected={selected.shot.id}
             onSelect={(s) => playback.player?.seek(s.startFrame)}
           />
+          {making ? (
+            <div role="status" className="mt-2 flex min-h-11 items-center gap-3 text-sm text-soft">
+              <span className="spinner" />
+              <span className="flex-1">{making}</span>
+              <Button variant="quiet" className="-mr-5 text-sm" onClick={maker.stop}>
+                Stop
+              </Button>
+            </div>
+          ) : (
+            offer && (
+              <div className="mt-2 flex items-center justify-between gap-2 text-sm text-soft">
+                {offer.text}
+                <Button className="text-sm" disabled={importing} onClick={() => void offer.run()}>
+                  <Icon name="spark" />
+                  {offer.label}
+                </Button>
+              </div>
+            )
+          )}
+          {makeError && <Notice tone="error">{makeError}</Notice>}
           {left > 0 && (
             <p className="mt-2 text-sm text-soft">
               {left === 1 ? "1 empty shot is" : `${left} empty shots are`} left out.
@@ -475,6 +568,12 @@ export function CutStep() {
               tool={tool}
               shot={selected.shot}
               onMove={() => (pending.current = { id: selected.shot.id, edge: "start" })}
+              onGraphic={() => setGraphicOpen(true)}
+              onRedraw={
+                ai && !making && !selected.shot.clipId && selected.shot.pictureIdea
+                  ? () => void work("Making a picture…", () => maker.redraw(selected.shot))
+                  : null
+              }
               onTrim={(edge) => (pending.current = { id: selected.shot.id, edge })}
             />
           )}
@@ -509,12 +608,13 @@ export function CutStep() {
             </Button>
           )}
           <ActionBar>
-            <Button variant="primary" size="lg" onClick={() => advance("finish")}>
+            <Button variant="primary" size="lg" disabled={!!making} onClick={() => advance("finish")}>
               Finish it
             </Button>
           </ActionBar>
         </section>
       </div>
+      {graphicOpen && <GraphicSheet segment={selected} close={() => setGraphicOpen(false)} />}
     </div>
   );
 }

@@ -1,15 +1,25 @@
-import { FPS, type Project, type Shot, type Clip } from "./types";
-import { speakingSeconds } from "./project";
+import { spread, tokenize } from "./captions";
+import { hasScene, speakingSeconds } from "./project";
+import { FPS, type Clip, type Project, type Shot, type Transition, type Word } from "./types";
 
 export interface Segment {
   shot: Shot;
   index: number;
-  kind: "clip" | "card";
+  /** clip: footage. scene: made by the app. card: plain text. */
+  kind: "clip" | "scene" | "card";
   /** Reel position, in whole frames so audio and picture never drift. */
   startFrame: number;
   frames: number;
   /** Seconds into the clip where this segment begins. */
   sourceStart: number;
+  /** Where the footage ends. A voice that outlasts it holds the last picture. */
+  sourceEnd: number;
+  /** The file this segment is heard from, and where in it. Null is silence. */
+  sound: { clipId: string; start: number } | null;
+  /** Words as spoken, in seconds from the start of `sound`. */
+  words: Word[];
+  /** How the next shot arrives, since that starts at the end of this one. */
+  leaves: Transition;
 }
 
 export interface Timeline {
@@ -19,35 +29,59 @@ export interface Timeline {
 }
 
 export const MIN_SEGMENT_SECONDS = 0.3;
+/** A breath after a made voice, so scenes do not trip over each other. */
+const BREATH = 0.25;
 
 export function cardSeconds(line: string): number {
   return Math.min(6, Math.max(1.6, speakingSeconds(line)));
 }
 
-export function buildTimeline(
-  project: Pick<Project, "shots">,
-  clips: ReadonlyMap<string, Pick<Clip, "duration">>,
-): Timeline {
+type Media = ReadonlyMap<string, Pick<Clip, "duration">>;
+
+function measure(shot: Shot, clips: Media): Pick<Segment, "kind" | "frames" | "sourceStart" | "sourceEnd" | "sound" | "words"> | null {
+  const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
+  const spoken = shot.voice ? clips.get(shot.voice.clipId) : undefined;
+  const voice = shot.voice && spoken ? { ...shot.voice, seconds: spoken.duration } : null;
+  const voiced = voice && {
+    frames: Math.ceil((voice.seconds + BREATH) * FPS),
+    sound: { clipId: voice.clipId, start: 0 },
+    words: voice.words,
+  };
+  if (shot.clipId && clip) {
+    const end = Math.min(shot.trimEnd, clip.duration);
+    const sourceStart = Math.min(Math.max(0, shot.trimStart), Math.max(0, end - MIN_SEGMENT_SECONDS));
+    if (shot.voiceOver && voiced) return { kind: "clip", sourceStart, sourceEnd: end, ...voiced };
+    return {
+      kind: "clip",
+      sourceStart,
+      sourceEnd: end,
+      frames: Math.max(1, Math.floor((end - sourceStart) * FPS + 1e-6)),
+      sound: { clipId: shot.clipId, start: sourceStart },
+      words: shot.captions?.words ?? [],
+    };
+  }
+  const line = shot.line.trim();
+  if (!line) return null;
+  if (hasScene(shot)) {
+    if (voiced) return { kind: "scene", sourceStart: 0, sourceEnd: 0, ...voiced };
+    const seconds = Math.max(2, speakingSeconds(line));
+    const words = spread(tokenize(line), [{ start: 0.15, end: seconds - 0.4 }]);
+    return { kind: "scene", sourceStart: 0, sourceEnd: 0, frames: Math.round(seconds * FPS), sound: null, words };
+  }
+  if (!shot.card) return null;
+  return { kind: "card", sourceStart: 0, sourceEnd: 0, frames: Math.round(cardSeconds(line) * FPS), sound: null, words: [] };
+}
+
+export function buildTimeline(project: Pick<Project, "shots">, clips: Media): Timeline {
   const segments: Segment[] = [];
   let startFrame = 0;
   for (const shot of project.shots) {
-    const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
-    let frames: number;
-    let kind: Segment["kind"];
-    let sourceStart = 0;
-    if (clip) {
-      const end = Math.min(shot.trimEnd, clip.duration);
-      sourceStart = Math.min(Math.max(0, shot.trimStart), Math.max(0, end - MIN_SEGMENT_SECONDS));
-      frames = Math.max(1, Math.floor((end - sourceStart) * FPS + 1e-6));
-      kind = "clip";
-    } else if (shot.card && shot.line.trim()) {
-      frames = Math.round(cardSeconds(shot.line) * FPS);
-      kind = "card";
-    } else {
-      continue;
-    }
-    segments.push({ shot, index: segments.length, kind, startFrame, frames, sourceStart });
-    startFrame += frames;
+    const measured = measure(shot, clips);
+    if (!measured) continue;
+    const before = segments[segments.length - 1];
+    if (before) before.leaves = shot.transition ?? "cut";
+    segments.push({ shot, index: segments.length, startFrame, leaves: "cut", ...measured });
+    startFrame += measured.frames;
   }
   return { segments, frames: startFrame, seconds: startFrame / FPS };
 }

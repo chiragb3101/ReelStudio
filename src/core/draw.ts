@@ -1,25 +1,13 @@
-import { paginate, wordsWithin, type CaptionPage } from "./captions";
+import { normal, paginate, tokenize, wordsWithin, type CaptionPage } from "./captions";
+import { drawGraphic, onAccent, onDark, settle, type Box } from "./graphics";
+import { display, fitText, INK, pill, type Ctx } from "./paint";
 import type { Segment } from "./timeline";
-import { FPS, FRAME_H, FRAME_W, type CoverLayout, type Style } from "./types";
-
-type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+import { FPS, FRAME_H, FRAME_W, type CoverLayout, type Graphic, type Style } from "./types";
 
 export interface Picture {
   image: CanvasImageSource;
   width: number;
   height: number;
-}
-
-const INK = "#121719";
-const DISPLAY = `"Barlow Condensed", "Arial Narrow", "Noto Sans", sans-serif`;
-const display = (px: number) => `700 ${Math.round(px)}px ${DISPLAY}`;
-
-/** Canvas silently substitutes a font that has not loaded, so wait for it. */
-export async function loadFonts(): Promise<void> {
-  await Promise.all([
-    document.fonts.load(display(100), "Aa"),
-    document.fonts.load(display(100), "Łő"),
-  ]).catch(() => undefined);
 }
 
 /** Where a picture lands in the frame. */
@@ -65,42 +53,7 @@ function drawPicture(ctx: Ctx, pic: Picture, framing: "fill" | "fit", focus: num
   ctx.drawImage(pic.image, box.x, box.y, box.w, box.h);
 }
 
-function wrap(ctx: Ctx, words: readonly string[], maxWidth: number): string[][] {
-  const lines: string[][] = [];
-  let line: string[] = [];
-  for (const word of words) {
-    if (line.length && ctx.measureText([...line, word].join(" ")).width > maxWidth) {
-      lines.push(line);
-      line = [];
-    }
-    line.push(word);
-  }
-  if (line.length) lines.push(line);
-  return lines;
-}
-
-/** Largest size at which the text fits the box, wrapped. */
-function fitText(ctx: Ctx, text: string, maxWidth: number, maxHeight: number, from: number) {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  let size = from;
-  for (;;) {
-    ctx.font = display(size);
-    const lines = wrap(ctx, words, maxWidth);
-    const widest = Math.max(0, ...lines.map((l) => ctx.measureText(l.join(" ")).width));
-    if ((widest <= maxWidth && lines.length * size <= maxHeight) || size <= 40) {
-      return { size, lines: lines.map((l) => l.join(" ")) };
-    }
-    size -= 6;
-  }
-}
-
-function pill(ctx: Ctx, x: number, y: number, w: number, h: number, radius: number) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, radius);
-  ctx.fill();
-}
-
-function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style) {
+function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style, stressed: ReadonlySet<string>, bright: boolean) {
   const texts = page.words.map((w) => w.text.toLocaleUpperCase());
   let size = 104 * style.captionScale;
   ctx.font = display(size);
@@ -153,8 +106,12 @@ function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style) {
     for (const word of row) {
       const active = word.index === current;
       if (style.look === "marker" && active) {
-        ctx.fillStyle = style.accent;
+        ctx.fillStyle = bright ? INK : style.accent;
         pill(ctx, x - size * 0.16, baseline - size * 0.84, word.width + size * 0.32, size * 1.02, size * 0.26);
+        ctx.fillStyle = bright ? style.accent : INK;
+        ctx.fillText(word.text, x, baseline);
+      } else if (bright && style.look !== "block") {
+        // White or accent lettering would sink into an accent ground.
         ctx.fillStyle = INK;
         ctx.fillText(word.text, x, baseline);
       } else {
@@ -163,7 +120,8 @@ function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style) {
           ctx.lineWidth = size * 0.13;
           ctx.strokeText(word.text, x, baseline);
         }
-        ctx.fillStyle = style.look === "block" && active ? style.accent : "#FFFFFF";
+        const lit = (style.look === "block" && active) || stressed.has(normal(word.text));
+        ctx.fillStyle = lit ? style.accent : "#FFFFFF";
         ctx.fillText(word.text, x, baseline);
       }
       x += word.width + gap;
@@ -182,18 +140,120 @@ function drawCard(ctx: Ctx, line: string, accent: string) {
   lines.forEach((l, i) => ctx.fillText(l, 110, top + i * size + size * 0.8));
 }
 
-const pageCache = new WeakMap<object, { key: string; pages: CaptionPage[] }>();
+interface Prepared {
+  pages: CaptionPage[];
+  stressed: Set<string>;
+  /** The big lettering already shows every word, so captions would only repeat it. */
+  spelledOut: boolean;
+}
+const prepared = new WeakMap<Segment, Prepared>();
 
-function pagesFor(segment: Segment): CaptionPage[] {
-  const captions = segment.shot.captions;
-  if (!captions) return [];
-  const key = `${segment.sourceStart}:${segment.frames}`;
-  const known = pageCache.get(captions);
-  if (known?.key === key) return known.pages;
-  const end = segment.sourceStart + segment.frames / FPS;
-  const pages = paginate(wordsWithin(captions.words, segment.sourceStart, end));
-  pageCache.set(captions, { key, pages });
-  return pages;
+function prepare(segment: Segment): Prepared {
+  let found = prepared.get(segment);
+  if (!found) {
+    const { shot, words, sound, frames, kind } = segment;
+    const from = sound?.start ?? 0;
+    const spell = (text: string) => tokenize(text).map(normal).join(" ");
+    const { graphic } = shot;
+    found = {
+      pages: paginate(wordsWithin(words, from, from + frames / FPS)),
+      stressed: new Set(shot.emphasis?.flatMap((e) => tokenize(e).map(normal))),
+      spelledOut:
+        kind === "scene" &&
+        (graphic ? graphic.kind === "words" && spell(graphic.title) === spell(shot.line) : !shot.picture),
+    };
+    prepared.set(segment, found);
+  }
+  return found;
+}
+
+/** Whether a scene stands on the accent colour instead of a picture or ink. */
+const isBright = ({ kind, shot, index }: Segment, picture: Picture | null) =>
+  kind === "scene" && !picture && (shot.graphic?.kind ?? "words") === "words" && index % 2 === 0;
+
+/** Scenes leave the lower part to the captions, except when the lettering is the caption. */
+const WHOLE: Box = { x: 90, y: 330, w: 900, h: 1160 };
+const UPPER: Box = { x: 90, y: 290, w: 900, h: 860 };
+const OVERLAY: Box = { x: 90, y: 60, w: 900, h: 520 };
+
+function drawScene(ctx: Ctx, segment: Segment, t: number, picture: Picture | null, style: Style, whole: boolean) {
+  const { shot, index, words, frames } = segment;
+  const seconds = frames / FPS;
+  const graphic: Graphic | null =
+    shot.graphic ?? (picture ? null : { kind: "words", title: shot.line, items: [], prefix: "", suffix: "" });
+  let colours = onDark(style.accent);
+  if (picture) {
+    // A slow push in or out keeps a still picture alive.
+    const along = t / seconds;
+    drawPicture(ctx, picture, "fill", 0.5, 1.05 + 0.13 * (index % 2 ? 1 - along : along));
+    ctx.fillStyle = `rgba(12,14,15,${graphic ? 0.5 : 0.1})`;
+    ctx.fillRect(0, 0, FRAME_W, FRAME_H);
+  } else {
+    const bright = isBright(segment, picture);
+    if (bright) colours = onAccent(style.accent);
+    ctx.fillStyle = bright ? style.accent : INK;
+    ctx.fillRect(0, 0, FRAME_W, FRAME_H);
+    // One soft light drifting across the ground.
+    const x = FRAME_W * (0.15 + 0.5 * (t / seconds));
+    const glow = ctx.createRadialGradient(x, 420, 0, x, 420, 1100);
+    glow.addColorStop(0, bright ? "rgba(255,255,255,0.4)" : `${style.accent}40`);
+    glow.addColorStop(1, bright ? "rgba(255,255,255,0)" : `${style.accent}00`);
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, FRAME_W, FRAME_H);
+  }
+  if (graphic) {
+    // The very first frame is what makes someone stop, so it already has its words.
+    drawGraphic({ ctx, graphic, ready: index === 0, t, seconds, words, emphasis: shot.emphasis ?? [], box: whole ? WHOLE : UPPER, colours });
+  }
+}
+
+/** A graphic over footage: a panel in the top of the frame, clear of a face and the captions. */
+function drawOverlay(ctx: Ctx, segment: Segment, graphic: Graphic, t: number, style: Style) {
+  const seconds = segment.frames / FPS;
+  const from = segment.sound?.start ?? 0;
+  const shown = settle(t, 0.15, 0.4) * (1 - settle(t, seconds - 0.3, 0.25));
+  if (shown <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = shown;
+  ctx.translate(FRAME_W / 2, 200 - 60 * (1 - shown));
+  ctx.scale(0.72, 0.72);
+  ctx.translate(-FRAME_W / 2, 0);
+  ctx.fillStyle = "rgba(18,23,25,0.86)";
+  pill(ctx, 20, 0, FRAME_W - 40, OVERLAY.h + 120, 64);
+  drawGraphic({
+    ctx,
+    graphic,
+    t: t - 0.15,
+    seconds,
+    words: segment.words.map((w) => ({ ...w, start: w.start - from, end: w.end - from })),
+    emphasis: segment.shot.emphasis ?? [],
+    box: OVERLAY,
+    colours: onDark(style.accent),
+  });
+  ctx.restore();
+}
+
+/** Seconds either side of a cut that a transition takes. */
+const TURN = 0.2;
+
+/** Drawn over the whole frame. Each half depends on one shot only, so nothing decodes two videos at once. */
+function drawTransition(ctx: Ctx, segment: Segment, t: number, accent: string) {
+  const left = segment.frames / FPS - t;
+  const arriving = segment.index > 0 && t < TURN ? segment.shot.transition : undefined;
+  const leaving = left <= TURN ? segment.leaves : undefined;
+  if (arriving === "fade" || leaving === "fade") {
+    ctx.fillStyle = `rgba(12,14,15,${arriving === "fade" ? 1 - t / TURN : 1 - left / TURN})`;
+    ctx.fillRect(0, 0, FRAME_W, FRAME_H);
+  }
+  if (leaving === "wipe") {
+    ctx.fillStyle = accent;
+    const y = FRAME_H * (left / TURN) ** 2;
+    ctx.fillRect(0, y, FRAME_W, FRAME_H - y);
+  }
+  if (arriving === "wipe") {
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 0, FRAME_W, FRAME_H * (1 - t / TURN) ** 2);
+  }
 }
 
 /** Paint one reel frame. Preview and export both go through here, so they cannot differ. */
@@ -204,23 +264,38 @@ export function drawFrame(
   picture: Picture | null,
   style: Style,
 ): void {
-  if (segment.kind === "card") {
-    drawCard(ctx, segment.shot.line, style.accent);
+  const { shot, kind, index } = segment;
+  const t = frameInSegment / FPS;
+  if (kind === "card") {
+    drawCard(ctx, shot.line, style.accent);
+    drawTransition(ctx, segment, t, style.accent);
     return;
   }
+  const { pages, stressed, spelledOut } = prepare(segment);
   ctx.fillStyle = "#101315";
   ctx.fillRect(0, 0, FRAME_W, FRAME_H);
-  const { framing, focus } = segment.shot;
-  if (picture) {
+  ctx.save();
+  if (index > 0 && shot.transition === "zoom") {
+    const grow = 1 + 0.22 * (1 - settle(t, 0, 0.45));
+    ctx.translate(FRAME_W / 2, FRAME_H / 2);
+    ctx.scale(grow, grow);
+    ctx.translate(-FRAME_W / 2, -FRAME_H / 2);
+  }
+  if (kind === "scene") {
+    drawScene(ctx, segment, t, picture, style, spelledOut);
+  } else if (picture) {
     // Tightening every other shot hides the jump between takes from one position.
-    const zoom = style.punchIn && framing === "fill" && segment.index % 2 === 1 ? 1.1 : 1;
-    drawPicture(ctx, picture, framing, focus, zoom);
+    const zoom = style.punchIn && shot.framing === "fill" && index % 2 === 1 ? 1.1 : 1;
+    drawPicture(ctx, picture, shot.framing, shot.focus, zoom);
   }
-  if (style.captionsOn) {
-    const time = segment.sourceStart + frameInSegment / FPS;
-    const page = pagesFor(segment).find((p) => time >= p.start && time < p.end);
-    if (page) drawCaptions(ctx, page, time, style);
+  ctx.restore();
+  if (kind === "clip" && shot.graphic) drawOverlay(ctx, segment, shot.graphic, t, style);
+  if (style.captionsOn && !spelledOut) {
+    const time = (segment.sound?.start ?? 0) + t;
+    const page = pages.find((p) => time >= p.start && time < p.end);
+    if (page) drawCaptions(ctx, page, time, style, stressed, isBright(segment, picture));
   }
+  drawTransition(ctx, segment, t, style.accent);
 }
 
 export function drawCover(
