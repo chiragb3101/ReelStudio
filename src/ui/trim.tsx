@@ -95,7 +95,7 @@ export function Trim({
         }}
         onBlur={() => setView(around())}
       >
-        <span className="absolute inset-y-0 left-1/2 w-3 -translate-x-1/2 rounded-[3px] bg-ink">
+        <span className="absolute inset-y-0 left-1/2 w-4 -translate-x-1/2 rounded-full bg-ink">
           <span className="absolute top-1/2 left-1/2 h-5 w-0.5 -translate-1/2 bg-signal" />
         </span>
       </div>
@@ -104,14 +104,14 @@ export function Trim({
 
   return (
     <div>
-      <div className="mb-1 flex justify-between text-sm">
+      <div className="mb-2 flex justify-between text-sm">
         <span className="font-semibold">Trim</span>
-        <span className="font-mono">{(shot.trimEnd - shot.trimStart).toFixed(1)}s</span>
+        <span className="font-semibold tabular-nums">{(shot.trimEnd - shot.trimStart).toFixed(1)}s</span>
       </div>
       <div className="px-2">
-        <div ref={track} className="relative h-16 border-y border-rule bg-white">
+        <div ref={track} className="relative h-18 rounded-2xl bg-mist">
           <div
-            className="absolute inset-y-0 bg-signal"
+            className="absolute inset-y-0 rounded-2xl bg-signal"
             style={{ left: at(shot.trimStart), right: `calc(100% - ${at(shot.trimEnd)})` }}
           />
           <svg
@@ -122,7 +122,7 @@ export function Trim({
           >
             {bars.map((b, i) => {
               const h = Math.max(2, b * 80);
-              return <rect key={i} x={i + 0.2} width={0.6} y={50 - h / 2} height={h} />;
+              return <rect key={i} x={i + 0.2} width={0.6} rx={0.3} y={50 - h / 2} height={h} />;
             })}
           </svg>
           {handle("start")}

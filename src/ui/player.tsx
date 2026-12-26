@@ -79,7 +79,7 @@ export function Monitor({ playback }: { playback: Playback }) {
 
   return (
     <div>
-      <div className="relative mx-auto aspect-9/16 h-[46dvh] overflow-hidden rounded-sm bg-stage md:h-auto md:w-full">
+      <div className="relative mx-auto aspect-9/16 h-[34dvh] min-h-52 overflow-hidden rounded-3xl bg-stage shadow-[0_10px_30px_#17150f40] md:h-auto md:w-full md:rounded-[36px]">
         <canvas ref={canvas} className="size-full" aria-label="Your reel" role="img" />
         <button
           type="button"
@@ -88,22 +88,23 @@ export function Monitor({ playback }: { playback: Playback }) {
           className="absolute inset-0 grid place-items-center"
         >
           {!playing && (
-            <span className="grid size-16 place-items-center rounded-full bg-ink text-signal ring-2 ring-white">
+            <span className="grid size-16 place-items-center rounded-full bg-signal text-ink ring-4 ring-ink">
               <Icon name="play" size={26} />
             </span>
           )}
           {loading && (
-            <span className="rounded-sm bg-stage px-3 py-2 text-white">
+            <span className="rounded-full bg-stage p-3 text-white">
               <span className="spinner block" role="img" aria-label="Loading" />
             </span>
           )}
         </button>
+        <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-stage/75 px-2 py-0.5 text-xs font-semibold text-white tabular-nums">
+          {timecode(second)} / {timecode(timeline.seconds)}
+        </span>
       </div>
-      <p className="mt-2 text-center font-mono text-sm text-soft">
-        {timecode(second)} / {timecode(timeline.seconds)}
-      </p>
+
       {error && (
-        <p role="alert" className="mt-1 text-sm text-rec">
+        <p role="alert" className="mt-1 text-center text-sm font-semibold text-[#8f1c17]">
           {error}
         </p>
       )}

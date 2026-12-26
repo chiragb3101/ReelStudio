@@ -94,6 +94,12 @@ function fitText(ctx: Ctx, text: string, maxWidth: number, maxHeight: number, fr
   }
 }
 
+function pill(ctx: Ctx, x: number, y: number, w: number, h: number, radius: number) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fill();
+}
+
 function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style) {
   const texts = page.words.map((w) => w.text.toLocaleUpperCase());
   let size = 104 * style.captionScale;
@@ -137,7 +143,7 @@ function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style) {
     ctx.fillStyle = "rgba(18,23,25,0.92)";
     rows.forEach((_, r) => {
       const top = middle - height / 2 + r * lineHeight;
-      ctx.fillRect((FRAME_W - widths[r]) / 2 - size * 0.28, top, widths[r] + size * 0.56, lineHeight + 1);
+      pill(ctx, (FRAME_W - widths[r]) / 2 - size * 0.34, top, widths[r] + size * 0.68, lineHeight + 1, size * 0.34);
     });
   }
 
@@ -148,7 +154,7 @@ function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style) {
       const active = word.index === current;
       if (style.look === "marker" && active) {
         ctx.fillStyle = style.accent;
-        ctx.fillRect(x - size * 0.12, baseline - size * 0.82, word.width + size * 0.24, size * 0.98);
+        pill(ctx, x - size * 0.16, baseline - size * 0.84, word.width + size * 0.32, size * 1.02, size * 0.26);
         ctx.fillStyle = INK;
         ctx.fillText(word.text, x, baseline);
       } else {
@@ -241,7 +247,7 @@ export function drawCover(
     const height = Math.max(420, lines.length * size + 120);
     const top = 1680 - height;
     ctx.fillStyle = accent;
-    ctx.fillRect(0, top, FRAME_W, FRAME_H - top);
+    pill(ctx, 0, top, FRAME_W, FRAME_H - top + 120, 90);
     ctx.fillStyle = INK;
     lines.forEach((l, i) => ctx.fillText(l, 90, top + 50 + i * size + size * 0.8));
     return;
@@ -253,7 +259,7 @@ export function drawCover(
   lines.forEach((l, i) => {
     const y = top + i * lineHeight;
     ctx.fillStyle = accent;
-    ctx.fillRect(80, y, ctx.measureText(l).width + 60, lineHeight + 1);
+    pill(ctx, 74, y, ctx.measureText(l).width + 72, lineHeight + 1, size * 0.24);
   });
   ctx.fillStyle = INK;
   lines.forEach((l, i) => ctx.fillText(l, 110, top + i * lineHeight + size * 0.88));

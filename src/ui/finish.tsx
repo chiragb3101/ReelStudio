@@ -10,6 +10,8 @@ import { segmentAt, type Segment } from "@/core/timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, type CoverLayout, type Project } from "@/core/types";
 import { useStudio } from "@/state/studio";
 import { Button, Icon, Notice, Segmented, Slider, StepHead, timecode, useErrorText } from "./kit";
+import { useRewards } from "./rewards";
+import { Ring } from "./ring";
 
 /** The last finished file, kept while the person steps back and forth without editing. */
 let lastExport: { key: string; result: ExportResult } | null = null;
@@ -42,6 +44,7 @@ type Job = { state: "idle" } | { state: "working"; fraction: number; left: numbe
 
 function useExport() {
   const { project, clips } = useStudio();
+  const { premiere } = useRewards();
   const key = exportKey(project);
   const [job, setJob] = useState<Job>({ state: "idle" });
   const [result, setResult] = useState<ExportResult | null>(() =>
@@ -87,6 +90,7 @@ function useExport() {
       lastExport = { key, result: done };
       setResult(done);
       setJob({ state: "idle" });
+      premiere();
     } catch (e) {
       setJob(control.signal.aborted ? { state: "idle" } : { state: "failed", message: errorText(e) });
     } finally {
@@ -116,13 +120,13 @@ function Finished({ result, name }: { result: ExportResult; name: string }) {
   }, [result]);
   return (
     <div className="grid gap-3">
-      <video ref={video} controls playsInline className="mx-auto aspect-9/16 max-h-[60dvh] rounded-sm bg-stage md:max-h-none md:w-full" />
-      <p role="status" className="text-center font-mono text-sm text-soft">
+      <video ref={video} controls playsInline className="mx-auto aspect-9/16 max-h-[52dvh] rounded-3xl bg-stage shadow-[0_10px_30px_#17150f40] md:max-h-none md:w-full md:rounded-[36px]" />
+      <p role="status" className="text-center text-sm font-semibold text-umber tabular-nums">
         {result.width}×{result.height} · {timecode(result.seconds)} · {size(result.blob.size)}
       </p>
       {canShare && (
         <Button
-          variant="primary"
+          variant="dark"
           size="lg"
           onClick={() => {
             setShareError("");
@@ -137,7 +141,7 @@ function Finished({ result, name }: { result: ExportResult; name: string }) {
           Save or share
         </Button>
       )}
-      <Button variant={canShare ? "secondary" : "primary"} size="lg" onClick={() => save(result.blob, name)}>
+      <Button variant={canShare ? "secondary" : "dark"} size="lg" onClick={() => save(result.blob, name)}>
         <Icon name="download" />
         Download MP4
       </Button>
@@ -195,8 +199,8 @@ function CoverEditor() {
   const set = (patch: Partial<Project["cover"]>) => update((p) => ({ cover: { ...p.cover, ...patch } }));
 
   return (
-    <section aria-labelledby="cover-head" className="border border-rule bg-white p-4 md:p-5">
-      <h2 id="cover-head" className="mb-4 font-display text-3xl font-bold">
+    <section aria-labelledby="cover-head" className="rounded-3xl bg-mist p-4 md:p-5">
+      <h2 id="cover-head" className="mb-4 font-display text-2xl font-extrabold">
         Cover
       </h2>
       <div className="grid gap-5 sm:grid-cols-[170px_minmax(0,1fr)]">
@@ -208,7 +212,7 @@ function CoverEditor() {
               height={FRAME_H}
               role="img"
               aria-label={`Cover: ${title}`}
-              className="w-full bg-stage"
+              className="w-full rounded-2xl bg-stage"
             />
             <div aria-hidden="true" className="absolute inset-x-0 top-[12.5%] bottom-[12.5%] border-y border-dashed border-white mix-blend-difference" />
           </div>
@@ -222,7 +226,7 @@ function CoverEditor() {
               value={title}
               maxLength={120}
               onChange={(e) => set({ title: e.target.value })}
-              className="mt-1 block w-full resize-none rounded-sm border border-rule p-3 text-base font-normal"
+              className="field mt-2 resize-none bg-white"
             />
           </label>
           <Slider
@@ -248,6 +252,7 @@ function CoverEditor() {
             onChange={(layout) => set({ layout })}
           />
           <Button
+            className="bg-white!"
             disabled={picture?.key !== wanted}
             onClick={() => {
               setError("");
@@ -305,8 +310,8 @@ function PostEditor() {
   };
 
   return (
-    <section aria-labelledby="post-head" className="border border-rule bg-white p-4 md:p-5">
-      <h2 id="post-head" className="font-display text-3xl font-bold">
+    <section aria-labelledby="post-head" className="rounded-3xl bg-mist p-4 md:p-5">
+      <h2 id="post-head" className="font-display text-2xl font-extrabold">
         Post text
       </h2>
       <label className="mt-1 block text-sm text-soft">
@@ -317,16 +322,16 @@ function PostEditor() {
           value={text}
           placeholder="What should people read under the video?"
           onChange={(e) => update({ postText: e.target.value })}
-          className="mt-3 block w-full resize-y rounded-sm border border-rule p-3 text-base text-ink"
+          className="field mt-3 resize-none bg-white"
         />
       </label>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button disabled={!text.trim()} onClick={() => void copy()}>
+        <Button className="bg-white!" disabled={!text.trim()} onClick={() => void copy()}>
           <Icon name="copy" />
           Copy text
         </Button>
         {ai && script.length > 0 && (
-          <Button busy={busy} onClick={() => void write()}>
+          <Button className="bg-white!" busy={busy} onClick={() => void write()}>
             Write it for me
           </Button>
         )}
@@ -341,7 +346,7 @@ function PostEditor() {
             Undo
           </Button>
         )}
-        <span className={`ml-auto font-mono text-sm ${text.length > 2200 ? "text-rec" : "text-soft"}`}>
+        <span className={`ml-auto tabular-nums text-sm ${text.length > 2200 ? "text-rec" : "text-soft"}`}>
           {text.length} / 2200
         </span>
       </div>
@@ -350,84 +355,121 @@ function PostEditor() {
   );
 }
 
+function Making({ fraction, left }: { fraction: number; left: number | null }) {
+  const round = 2 * Math.PI * 54;
+  return (
+    <>
+      <div
+        role="progressbar"
+        aria-label="Making your video"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.floor(fraction * 100)}
+        className="relative grid size-52 place-items-center"
+      >
+        <svg viewBox="0 0 120 120" aria-hidden="true" className="absolute inset-0 -rotate-90">
+          <circle cx="60" cy="60" r="54" fill="none" stroke="currentColor" strokeWidth="10" className="text-mist" />
+          <circle
+            cx="60"
+            cy="60"
+            r="54"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeDasharray={round}
+            strokeDashoffset={round * (1 - fraction)}
+            className="text-ink transition-[stroke-dashoffset] duration-300"
+          />
+        </svg>
+        <div className="text-center">
+          <p className="font-display text-5xl leading-none font-black tabular-nums">
+            {Math.floor(fraction * 100)}%
+          </p>
+        </div>
+      </div>
+      <p className="text-soft">
+        Keep this tab open.
+        {left !== null && ` About ${Math.max(1, Math.round(left))}s left.`}
+      </p>
+    </>
+  );
+}
+
 export function FinishStep() {
-  const { project, timeline, setStep } = useStudio();
+  const { project, timeline, setStep, startProject } = useStudio();
   const { job, result, start, cancel } = useExport();
-  const segment = timeline.segments[0];
   const tooLong = timeline.seconds > MAX_REEL_SECONDS;
 
-  if (!segment) {
+  if (!timeline.segments.length) {
     return (
-      <>
-        <StepHead title="Finish">Film or add at least one shot first.</StepHead>
-        <Button variant="primary" onClick={() => setStep("shoot")}>
-          <Icon name="back" />
-          Shoot
+      <div className="px-4 md:px-0">
+        <StepHead title="Finish it">Film or add at least one shot first.</StepHead>
+        <Button variant="dark" size="lg" className="w-full" onClick={() => setStep("shoot")}>
+          <Icon name="camera" />
+          Film something
         </Button>
-      </>
+      </div>
     );
   }
   return (
-    <>
-      <StepHead title="Finish">Download the reel, then its cover and text.</StepHead>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[minmax(0,1fr)_320px] md:gap-10">
-        <section aria-label="Your video" className="md:order-2">
+    <div className="grid grow grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] md:grid-cols-[330px_minmax(0,1fr)] md:grid-rows-none md:items-start md:gap-10">
+      <div className="px-4 pb-6 md:px-0">
+        <StepHead title="Finish it">
+          {result
+            ? "Your reel is ready to post."
+            : job.state === "working"
+              ? "Putting it all together…"
+              : "Turn the edit into a file you can post."}
+        </StepHead>
+        <section aria-label="Your video">
           {result ? (
             <Finished result={result} name={fileName(project, ".mp4")} />
           ) : (
-            <div className="grid gap-4 rounded-sm bg-stage p-5 text-white md:aspect-9/16 md:content-between">
-              <p className="font-mono text-sm">
-                {timecode(timeline.seconds)} · {FRAME_W}×{FRAME_H}
-              </p>
+            <div className="grid justify-items-center gap-5 rounded-[32px] bg-white p-6 text-center">
               {job.state === "working" ? (
-                <div>
-                  <p className="font-display text-7xl leading-none font-bold text-signal">
-                    {Math.floor(job.fraction * 100)}%
-                  </p>
-                  <progress
-                    aria-label="Making your video"
-                    value={job.fraction}
-                    max={1}
-                    className="mt-3 h-2 w-full appearance-none bg-soft [&::-moz-progress-bar]:bg-signal [&::-webkit-progress-bar]:bg-soft [&::-webkit-progress-value]:bg-signal"
-                  />
-                  <p className="mt-3 text-sm">
-                    Keep this tab open.
-                    {job.left !== null && ` About ${Math.max(1, Math.round(job.left))}s left.`}
-                  </p>
-                </div>
+                <>
+                  <Making fraction={job.fraction} left={job.left} />
+                  <Button size="lg" className="w-full" onClick={cancel}>
+                    Cancel
+                  </Button>
+                </>
               ) : (
-                <div>
-                  <p className="font-display text-5xl leading-[0.95] font-bold">Ready to make your video</p>
-                  <p className="mt-3 text-sm">It’s made on this device. Nothing is uploaded.</p>
-                </div>
-              )}
-              {job.state === "working" ? (
-                <Button size="lg" onClick={cancel}>
-                  Cancel
-                </Button>
-              ) : (
-                <Button variant="primary" size="lg" disabled={tooLong} onClick={() => void start()}>
-                  Make the video
-                </Button>
+                <>
+                  <Ring done={project.wins ?? []} className="size-32">
+                    <span className="font-display text-3xl font-black tabular-nums">{project.wins?.length ?? 0}/4</span>
+                  </Ring>
+                  <div>
+                    <p className="font-display text-3xl leading-tight font-extrabold">One step left</p>
+                    <p className="mt-2 text-soft">
+                      {timecode(timeline.seconds)} · {FRAME_W}×{FRAME_H}. Made on this device, nothing is uploaded.
+                    </p>
+                  </div>
+                  <Button variant="primary" size="lg" className="w-full" disabled={tooLong} onClick={() => void start()}>
+                    Make the video
+                  </Button>
+                </>
               )}
             </div>
           )}
           {job.state === "failed" && <Notice tone="error">{job.message}</Notice>}
           {tooLong && (
-            <Notice tone="error" action={<Button onClick={() => setStep("cut")}>Go to Cut</Button>}>
+            <Notice tone="error" action={<Button className="bg-white!" onClick={() => setStep("cut")}>Go to Cut</Button>}>
               Reels can be up to 3 minutes. Yours is {timecode(timeline.seconds)}.
             </Notice>
           )}
         </section>
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5">
-          <CoverEditor />
-          <PostEditor />
-        </div>
       </div>
-      <Button variant="quiet" className="my-5" onClick={() => setStep("cut")}>
-        <Icon name="back" />
-        Cut
-      </Button>
-    </>
+      <div className="sheet min-w-0 gap-4">
+        <CoverEditor />
+        <PostEditor />
+        {result && (
+          <Button size="lg" onClick={startProject}>
+            <Icon name="plus" />
+            Make another reel
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }

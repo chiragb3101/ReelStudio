@@ -78,6 +78,8 @@ export interface Project {
   cover: Cover;
   /** Null until the person writes some; the script stands in. */
   postText: string | null;
+  /** Steps completed at least once; each earned its sticker. Missing on older reels. */
+  wins?: Step[];
 }
 
 export interface Clip {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { exportProblem } from "@/core/export";
 import { projectTitle } from "@/core/project";
 import { STEPS, type Project, type Step } from "@/core/types";
@@ -9,28 +9,36 @@ import { CutStep } from "./cut";
 import { FinishStep } from "./finish";
 import { ShootStep } from "./shoot";
 import { WriteStep } from "./write";
-import { Button, Dialog, Icon, IconButton, Notice, useErrorText } from "./kit";
+import { Button, Dialog, Icon, IconButton, Notice, Toggle, useErrorText } from "./kit";
+import { RewardsProvider, useRewards } from "./rewards";
+import { Logo, Ring } from "./ring";
+import { finishedReels, milestone, play, setSound, soundOn } from "./trophies";
+
+const NAMES: Record<Step, string> = { write: "Write", shoot: "Film", cut: "Cut", finish: "Finish" };
 
 function Reels({ close }: { close: () => void }) {
   const { listProjects, deleteProject, startProject, openProject, project } = useStudio();
   const [list, setList] = useState<Project[]>();
   const [deleting, setDeleting] = useState<Project>();
   const [error, setError] = useState("");
+  const [sound, toggleSound] = useState(soundOn);
   const errorText = useErrorText();
+  const count = finishedReels().length;
+  const { next } = milestone(count);
   useEffect(() => {
     void listProjects()
       .then(setList)
       .catch((e) => setError(errorText(e)));
   }, [listProjects, errorText]);
   return (
-    <Dialog open title={deleting ? "Delete reel?" : "Reels on this device"} onClose={close}>
+    <Dialog open title={deleting ? "Delete reel?" : "My reels"} onClose={close}>
       {error && <Notice tone="error">{error}</Notice>}
       {deleting ? (
         <>
           <p className="wrap-anywhere">
             “{projectTitle(deleting)}” and its footage will be deleted from this device.
           </p>
-          <div className="mt-5 flex justify-end gap-3">
+          <div className="mt-5 flex gap-3 *:flex-1">
             <Button onClick={() => setDeleting(undefined)}>Cancel</Button>
             <Button
               variant="danger"
@@ -50,8 +58,25 @@ function Reels({ close }: { close: () => void }) {
         </>
       ) : (
         <>
+          <div className="rounded-3xl bg-signal p-5">
+            <p className="flex items-baseline gap-2.5">
+              <span className="font-display text-6xl leading-none font-black tabular-nums">{count}</span>
+              <span className="font-display text-xl font-bold">{count === 1 ? "reel finished" : "reels finished"}</span>
+            </p>
+            <div className="mt-4 h-2 overflow-hidden rounded-full bg-ink/15">
+              <div
+                className="h-full rounded-full bg-ink"
+                style={{ width: `${(count / next) * 100}%` }}
+              />
+            </div>
+            <p className="mt-2 text-sm text-umber">
+              {next - count} more to reach {next}
+            </p>
+          </div>
           <Button
-            variant="primary"
+            variant="dark"
+            size="lg"
+            className="mt-4 mb-2 w-full"
             onClick={() => {
               startProject();
               close();
@@ -61,15 +86,15 @@ function Reels({ close }: { close: () => void }) {
             New reel
           </Button>
           {!list?.length && (
-            <p className="mt-4 text-soft">
+            <p className="mt-4 text-center text-soft">
               {list ? "Your saved reels will appear here." : "Loading…"}
             </p>
           )}
-          <ul className="mt-4 divide-y divide-rule">
+          <ul className="mt-3 grid gap-2">
             {list?.map((p) => (
-              <li key={p.id} className="flex items-center gap-2">
+              <li key={p.id} className="flex items-center gap-1 rounded-3xl bg-mist pr-1">
                 <button
-                  className="flex-1 py-3 text-left font-bold wrap-anywhere"
+                  className="min-w-0 flex-1 rounded-3xl py-3 pl-4 text-left"
                   onClick={async () => {
                     try {
                       await openProject(p.id);
@@ -79,10 +104,12 @@ function Reels({ close }: { close: () => void }) {
                     }
                   }}
                 >
-                  {projectTitle(p)}
-                  <span className="block text-sm font-normal text-soft">
-                    {p.id === project.id ? "Open · " : ""}
-                    {new Date(p.updatedAt).toLocaleDateString()}
+                  <span className="line-clamp-2 leading-snug font-semibold wrap-anywhere">{projectTitle(p)}</span>
+                  <span className="mt-1.5 flex items-center gap-1 text-sm text-soft">
+                    <Ring done={p.wins ?? []} width={16} className="size-5 text-ink" />
+                    <span className="ml-1.5">
+                      {p.id === project.id ? "Open now" : new Date(p.updatedAt).toLocaleDateString()}
+                    </span>
                   </span>
                 </button>
                 <IconButton label={`Delete ${projectTitle(p)}`} onClick={() => setDeleting(p)}>
@@ -91,6 +118,17 @@ function Reels({ close }: { close: () => void }) {
               </li>
             ))}
           </ul>
+          <div className="mt-3">
+            <Toggle
+              label="Sounds"
+              checked={sound}
+              onChange={(on) => {
+                setSound(on);
+                toggleSound(on);
+                play("pop");
+              }}
+            />
+          </div>
         </>
       )}
     </Dialog>
@@ -98,9 +136,19 @@ function Reels({ close }: { close: () => void }) {
 }
 
 export function App() {
+  return (
+    <RewardsProvider>
+      <Shell />
+    </RewardsProvider>
+  );
+}
+
+function Shell() {
+  const { advance } = useRewards();
   const { project, ready, saveState, setStep, timeline, update } = useStudio();
+  const wins = project.wins ?? [];
   const { step, id, shots } = project;
-  const [menu, setMenu] = useState<"reels" | "steps">();
+  const [menu, setMenu] = useState<"reels">();
   const [warning, setWarning] = useState<string | null>(null);
   const [locked, setLocked] = useState<Step>();
   const main = useRef<HTMLElement>(null);
@@ -138,114 +186,107 @@ export function App() {
   }, [canShoot, canCut, setStep]);
   if (!ready)
     return (
-      <div role="status" className="grid min-h-dvh place-items-center">
+      <div role="status" className="grid min-h-dvh place-content-center justify-items-center gap-3 font-display text-lg">
+        <Logo large />
         Opening ReelStudio…
       </div>
     );
   const StepView = { write: WriteStep, shoot: ShootStep, cut: CutStep, finish: FinishStep }[step];
   const lockReason = (s: Step) =>
     s === "shoot" && !canShoot
-      ? "Write a line or choose “I already have a video” to start shooting."
+      ? "Write a line first, or choose “I have a video”."
       : (s === "cut" || s === "finish") && !canCut
-        ? "Add a clip or text card in Shoot first."
+        ? "Add a clip or text card first."
         : "";
-  const steps = STEPS.map((s, i) => {
+  function go(s: Step) {
     const reason = lockReason(s);
-    return (
-      <button
-        key={s}
-        aria-current={step === s ? "step" : undefined}
-        onClick={() => {
-          setMenu(undefined);
-          setLocked(reason ? s : undefined);
-          if (reason) window.scrollTo(0, 0);
-          else if (s === "shoot" && step === "write")
-            update({
-              step: s,
-              shots: shots.filter((shot) => shot.line.trim() || shot.clipId || shot.direction),
-            });
-          else if (step !== s) setStep(s);
-        }}
-        className="flex min-h-12 items-center gap-2 border-b-4 border-transparent px-4 pt-1 text-sm font-bold text-soft capitalize hover:bg-paper aria-[current=step]:border-signal aria-[current=step]:text-ink"
-      >
-        <span className="font-mono text-xs font-medium">0{i + 1}</span>
-        {s}
-      </button>
-    );
-  });
+    setLocked(reason ? s : undefined);
+    if (reason) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (step === s) return;
+    if (step === "write")
+      update({ shots: shots.filter((shot) => shot.line.trim() || shot.clipId || shot.direction) });
+    advance(s);
+  }
   return (
-    <>
-      <header className="border-b border-rule bg-white pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-15 max-w-[1440px] items-center justify-between gap-1 px-4 lg:px-10">
-          <div className="flex items-center gap-2 font-display text-2xl leading-none font-bold tracking-tight md:text-[28px]">
-            <svg aria-hidden="true" className="size-7 md:size-8" viewBox="0 0 32 32">
-              <rect width="32" height="32" rx="5" fill="#ffdc32" />
-              <path
-                fill="currentColor"
-                d="M4 6h8l-4 7H0zm12 0h8l-4 7h-8zm12 0h4v7h-8zM4 16h24v10H4z"
-              />
-            </svg>
-            ReelStudio
-          </div>
-          <nav aria-label="Steps" className="hidden h-full md:flex">
-            {steps}
+    <div className="flex min-h-dvh flex-col">
+      <header className="pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex h-17 max-w-[1080px] items-center gap-2.5 px-4 md:h-20 md:gap-8">
+          <span className="flex items-center gap-2.5 font-display text-xl max-[379px]:sr-only font-black tracking-tight">
+            <Logo />
+            <span className="max-md:sr-only">ReelStudio</span>
+          </span>
+          <nav aria-label="Steps" className="flex-1 md:mx-auto md:max-w-xl">
+            <ol className="flex items-center">
+              {STEPS.map((s, i) => {
+                const current = step === s;
+                const won = wins.includes(s);
+                return (
+                  <Fragment key={s}>
+                    {i > 0 && (
+                      <li
+                        aria-hidden="true"
+                        className={`mx-1 h-1.5 min-w-1 flex-1 rounded-full transition-colors duration-500 ${wins.includes(STEPS[i - 1]) ? "bg-ink" : "bg-ink/20"}`}
+                      />
+                    )}
+                    <li>
+                    <button
+                      type="button"
+                      aria-current={current ? "step" : undefined}
+                      aria-label={NAMES[s]}
+                      onClick={() => go(s)}
+                      className={`flex h-11 min-w-11 items-center justify-center rounded-full font-display text-lg font-bold ${
+                        current ? "bg-white px-4" : won ? "bg-ink text-signal" : "bg-ink/10 text-umber"
+                      }`}
+                    >
+                      {current ? NAMES[s] : won ? <Icon name="check" size={20} /> : i + 1}
+                    </button>
+                    </li>
+                  </Fragment>
+                );
+              })}
+            </ol>
           </nav>
-          <button
-            aria-label="Choose step"
-            className="flex min-h-11 items-center gap-1 text-sm font-bold capitalize md:hidden"
-            onClick={() => setMenu("steps")}
+          <span role="status" className="flex items-center text-sm text-umber max-md:sr-only">
+            {saveState === "saved" ? "Saved on this device" : saveState === "saving" ? "Saving…" : null}
+          </span>
+          <IconButton
+            label="My reels"
+            variant="dark"
+            className="md:ml-0"
+            onClick={() => {
+              setLocked(undefined);
+              setMenu("reels");
+            }}
           >
-            <span className="font-mono text-xs">{STEPS.indexOf(step) + 1}/4</span> {step}
-            <Icon name="down" size={15} />
-          </button>
-          <div className="flex items-center gap-3">
-            <span role="status" className="flex items-center gap-1 text-xs text-soft">
-              {saveState === "saved" ? (
-                <>
-                  <Icon name="check" size={15} />
-                  <span className="max-lg:sr-only">Saved on this device</span>
-                </>
-              ) : saveState === "saving" ? (
-                <span className="spinner" aria-label="Saving" role="img" />
-              ) : null}
-            </span>
-            <Button
-              variant="quiet"
-              className="px-1 md:px-3"
-              onClick={() => {
-                setLocked(undefined);
-                setMenu("reels");
-              }}
-            >
-              <Icon name="reels" />
-              <span className="max-[365px]:sr-only">Reels</span>
-            </Button>
-          </div>
+            <Icon name="film" size={20} />
+          </IconButton>
         </div>
       </header>
-      <main ref={main} className="mx-auto max-w-[1184px] px-4 pt-5 md:px-8 md:py-8">
-        {warning && <Notice tone="error">{warning}</Notice>}
-        {saveState === "failed" && <Notice tone="error">Couldn’t save. Keep this tab open.</Notice>}
-        {locked && lockReason(locked) && (
-          <Notice
-            tone="info"
-            action={
-              <IconButton label="Dismiss" onClick={() => setLocked(undefined)}>
-                <Icon name="close" />
-              </IconButton>
-            }
-          >
-            {lockReason(locked)}
-          </Notice>
-        )}
+      <main ref={main} className="mx-auto flex w-full max-w-[1080px] grow flex-col pt-1 md:px-4 md:pt-6 md:pb-10">
+        <div className="px-4 empty:hidden md:px-0">
+          {warning && <Notice tone="error">{warning}</Notice>}
+          {saveState === "failed" && <Notice tone="error">Couldn’t save. Keep this tab open.</Notice>}
+          {locked && lockReason(locked) && (
+            <div className="rounded-3xl bg-white p-1 [&>div]:my-0">
+              <Notice
+                tone="info"
+                action={
+                  <IconButton label="Dismiss" onClick={() => setLocked(undefined)}>
+                    <Icon name="close" />
+                  </IconButton>
+                }
+              >
+                {lockReason(locked)}
+              </Notice>
+            </div>
+          )}
+        </div>
         <StepView key={id} />
       </main>
-      {menu === "steps" && (
-        <Dialog open title="Steps" onClose={() => setMenu(undefined)}>
-          <nav className="grid">{steps}</nav>
-        </Dialog>
-      )}
       {menu === "reels" && <Reels close={() => setMenu(undefined)} />}
-    </>
+    </div>
   );
 }

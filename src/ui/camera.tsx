@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Shot } from "@/core/types";
-import { Button, Icon, IconButton, Tab, timecode, useErrorText } from "./kit";
+import { Button, Icon, IconButton, timecode, useErrorText } from "./kit";
 
 const formats = [
   "video/mp4;codecs=avc1.640028,mp4a.40.2",
@@ -266,12 +266,12 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
           ref={playback}
           controls
           playsInline
-          className={`absolute inset-x-0 top-[10%] h-[72%] w-full object-contain ${review ? "" : "invisible"}`}
+          className={`absolute inset-x-0 top-[9%] h-[72%] w-full rounded-3xl object-contain ${review ? "" : "invisible"}`}
         />
-        <div className="relative bg-stage/90">
-          <div className="flex min-h-12 items-center justify-between pr-1">
-            <Tab n={n} active />
-            <span role="status" className="font-mono text-sm">
+        <div className="relative m-3 rounded-3xl bg-stage/80 backdrop-blur-md">
+          <div className="flex min-h-13 items-center justify-between pr-1 pl-3">
+            <span className="rounded-full bg-signal px-3.5 py-1 font-display font-bold text-ink">Shot {n}</span>
+            <span role="status" className="font-semibold tabular-nums">
               {phase === "opening"
                 ? "Opening camera…"
                 : phase === "recording"
@@ -289,20 +289,21 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
               key={shot.id}
               className="max-h-[30dvh] overflow-y-auto px-5 pb-4 text-center wrap-anywhere"
             >
-              <p className="text-[26px] leading-[1.2] font-semibold">{shot.line}</p>
+              <p className="font-display text-[27px] leading-[1.2] font-bold">{shot.line}</p>
               {shot.direction && <p className="mt-2 text-sm text-signal">{shot.direction}</p>}
             </div>
           )}
         </div>
         {phase === "countdown" && (
           <div
+            key={count}
             role="status"
-            className="relative self-center bg-stage/90 px-6 font-display text-8xl text-signal"
+            className="relative self-center grid size-40 animate-pop place-items-center rounded-full bg-signal font-display text-8xl font-extrabold text-ink"
           >
             {count}
           </div>
         )}
-        <div className="relative bg-stage/90 px-3 py-3">
+        <div className="relative m-3 rounded-[32px] bg-stage/80 p-4 backdrop-blur-md">
           {silent && (
             <p role="alert" className="mb-2 text-center text-signal">
               We can’t hear you. Check your microphone.
@@ -342,8 +343,8 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
             </div>
           ) : (
             <>
-              <div className="mb-2 flex items-center justify-center gap-2 font-mono text-xs">
-                <label htmlFor="mic">MIC</label>
+              <div className="mb-2 flex items-center justify-center gap-2 text-xs font-semibold">
+                <label htmlFor="mic">Mic</label>
                 <meter ref={meter} id="mic" className="w-32" min={0} max={1} />
               </div>
               <div className="grid grid-cols-[1fr_auto_1fr] items-center justify-items-center">
@@ -360,7 +361,7 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
                   </Button>
                 ) : (
                   <Button
-                    className="px-1"
+                    className="px-2"
                     variant="quiet"
                     disabled={phase === "recording"}
                     onClick={upload}
@@ -386,7 +387,7 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
                     }}
                   >
                     <span
-                      className={`bg-rec transition-all ${phase === "recording" ? "size-8 rounded-[4px]" : "size-[58px] rounded-full"}`}
+                      className={`bg-rec transition-all ${phase === "recording" ? "size-8 rounded-lg" : "size-[58px] rounded-full"}`}
                     />
                   </button>
                 )}

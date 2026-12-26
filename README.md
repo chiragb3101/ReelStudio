@@ -3,7 +3,7 @@
 Write a script, film it line by line, and download a finished, captioned vertical video. It runs in the browser: no account, no upload, no setup for the person using it.
 
 1. **Write.** Each line of the script is one shot.
-2. **Shoot.** Record in the app with the line on screen, or upload clips. You can also upload one long take and let the app find each line, or show a line as a text card.
+2. **Film.** Record in the app with the line on screen, or upload clips. You can also upload one long take and let the app find each line, or show a line as a text card.
 3. **Cut.** The reel is already assembled, trimmed to speech and captioned. Fix words, trims, framing, order and style.
 4. **Finish.** Download a 1080×1920 MP4, a cover image and the post text.
 

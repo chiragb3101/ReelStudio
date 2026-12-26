@@ -5,9 +5,9 @@ import { UserError } from "@/core/media";
 import type { Clip } from "@/core/types";
 
 const paths = {
-  camera: "M3 5h12v14H3z M15 10l6-4v12l-6-4",
-  upload: "M12 16V3m-6 6 6-6 6 6M3 15v6h18v-6",
-  play: "M6 3v18l15-9z",
+  camera: "M6 6h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3zM15 11l5-3q1-.5 1 .6v6.8q0 1.1-1 .6l-5-3",
+  upload: "M12 15V4m-5 5 5-5 5 5M4 15v2a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-2",
+  play: "M7 5.5v13q0 1.5 1.3.8l11-6.5q1-.8 0-1.6l-11-6.5Q7 4 7 5.5z",
   pause: "M7 4h2v16H7zM15 4h2v16h-2z",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
   up: "M5 15l7-7 7 7",
@@ -15,12 +15,12 @@ const paths = {
   plus: "M4 12h16M12 4v16",
   check: "M3 12l6 6L21 6",
   close: "M5 5l14 14M19 5 5 19",
-  download: "M12 3v13m-6-6 6 6 6-6M3 16v5h18v-5",
-  copy: "M9 9h12v12H9zM15 6V3H3v12h3",
-  share: "M12 15V2M7 7l5-5 5 5M7 10H4v11h16V10h-3",
+  download: "M12 4v11m-5-5 5 5 5-5M4 15v2a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-2",
+  copy: "M12 9h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3zM15 6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3",
+  share: "M12 15V3M8 7l4-4 4 4M7 11a3 3 0 0 0-3 3v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4a3 3 0 0 0-3-3",
+  film: "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 4v16M16 4v16M4 12h16M4 8h4M4 16h4M16 8h4M16 16h4",
+  text: "M5 7V5h14v2M12 5v14m-3 0h6",
   flip: "M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6",
-  reels: "M3 4h18v16H3zM3 9h18M11 4 8 9m10-5-3 5",
-  menu: "M3 6h18M3 12h18M3 18h18",
   arrow: "M3 12h18m-7-7 7 7-7 7",
   back: "M21 12H3m7-7-7 7 7 7",
 };
@@ -43,7 +43,7 @@ export function Icon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.9"
+      strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -53,7 +53,7 @@ export function Icon({
 }
 
 interface ButtonProps extends ComponentProps<"button"> {
-  variant?: "primary" | "secondary" | "quiet" | "danger";
+  variant?: "primary" | "dark" | "record" | "secondary" | "quiet" | "danger";
   size?: "md" | "lg";
   busy?: boolean;
 }
@@ -95,19 +95,47 @@ export function IconButton({
     />
   );
 }
-export function Tab({ n, active = false }: { n: number; active?: boolean }) {
-  return (
-    <span className={`line-tab ${active ? "current" : ""}`}>{String(n).padStart(2, "0")}</span>
-  );
-}
 type ContentProps = { children?: ReactNode };
-export function StepHead({ title, children }: ContentProps & { title: string }) {
+
+/** The yellow part of a step: its name, a word on where you stand, and how far along you are. */
+export function StepHead({
+  title,
+  compact = false,
+  meter,
+  children,
+}: ContentProps & { title: string; /** Leave the room to the video on a phone. */ compact?: boolean; meter?: { value: number; label: string } }) {
   return (
-    <div className="mb-5 flex flex-wrap items-baseline gap-x-5 gap-y-2 md:mb-7">
-      <h1 className="font-display text-[clamp(3rem,5vw,4rem)] leading-none font-bold tracking-tight">
-        {title}
-      </h1>
-      {children && <div className="text-soft">{children}</div>}
+    <div className={compact ? "mb-3 max-md:flex max-md:items-center max-md:gap-3 md:mb-6" : "mb-4 md:mb-6"}>
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-display text-3xl leading-none font-extrabold md:text-5xl">{title}</h1>
+          {children && (
+            <p role="status" className={`mt-1.5 leading-snug text-umber md:text-lg ${compact ? "max-md:sr-only" : ""}`}>
+              {children}
+            </p>
+          )}
+        </div>
+      </div>
+      {meter && (
+        <div className={`flex items-center gap-3 ${compact ? "flex-1 md:mt-3" : "mt-3"}`}>
+          <div
+            role="progressbar"
+            aria-label={meter.label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(Math.min(1, meter.value) * 100)}
+            className="h-4 flex-1 overflow-hidden rounded-full bg-ink/15 p-[3px]"
+          >
+            <div
+              className="h-full min-w-2.5 rounded-full bg-ink transition-[width] duration-500"
+              style={{ width: `${Math.min(1, meter.value) * 100}%` }}
+            />
+          </div>
+          <span aria-hidden="true" className="text-sm font-semibold tabular-nums">
+            {meter.label}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -119,7 +147,7 @@ export function Notice({
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
-      className={`my-3 flex flex-wrap items-center justify-between gap-2 border-l-4 bg-white px-4 py-3 text-sm ${tone === "error" ? "border-rec text-rec" : "border-signal"}`}
+      className={`my-2 flex flex-wrap items-center justify-between gap-2 rounded-3xl px-4 py-3 text-sm ${tone === "error" ? "bg-blush font-medium text-[#8f1c17]" : "bg-butter"}`}
     >
       <div className="flex-1 basis-48">{children}</div>
       {action}
@@ -132,13 +160,13 @@ export function ActionBar({ children }: ContentProps) {
     const el = bar.current;
     if (!el) return;
     const observer = new ResizeObserver(() =>
-      el.parentElement?.style.setProperty("--bar-height", el.offsetHeight + "px"),
+      el.parentElement?.style.setProperty("--bar-height", el.offsetHeight - 18 + "px"),
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
   return (
-    <div className="h-[var(--bar-height,88px)] md:contents">
+    <div className="h-[var(--bar-height,96px)] shrink-0 md:contents">
       <div ref={bar} className="action-bar">
         {children}
       </div>
@@ -160,14 +188,14 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="flex rounded-sm border border-rule bg-white p-0.5"
+      className="flex rounded-full bg-mist p-1"
     >
       {options.map((o) => (
         <button
           type="button"
           key={o.value}
           aria-pressed={value === o.value}
-          className="min-h-11 flex-1 rounded-[4px] px-2 text-sm font-semibold aria-pressed:bg-ink aria-pressed:text-white"
+          className="min-h-11 flex-1 rounded-full px-2 font-display text-base font-bold transition-colors aria-pressed:bg-ink aria-pressed:text-white"
           onClick={() => onChange(o.value)}
         >
           {o.label}
@@ -194,8 +222,8 @@ export function Toggle({
       className="group flex min-h-11 w-full items-center justify-between gap-3 text-sm font-semibold"
     >
       {label}
-      <span className="w-11 rounded-full bg-soft p-1 group-aria-checked:bg-signal">
-        <span className="block size-4 rounded-full bg-white transition-transform group-aria-checked:translate-x-5 group-aria-checked:bg-ink" />
+      <span className="w-14 rounded-full bg-[#8d8778] p-1 transition-colors group-aria-checked:bg-ink">
+        <span className="block size-6 rounded-full bg-white transition-transform group-aria-checked:translate-x-6 group-aria-checked:bg-signal" />
       </span>
     </button>
   );
@@ -220,12 +248,12 @@ export function Slider({
   return (
     <label className="block text-sm font-semibold">
       {label}
-      <span className="float-right font-mono font-normal">{format?.(value) ?? value}</span>
+      <span className="float-right font-normal tabular-nums">{format?.(value) ?? value}</span>
       <input
         type="range"
         aria-label={label}
         aria-valuetext={format?.(value)}
-        className="block h-11 w-full accent-ink"
+        className="mt-1 block h-9 w-full"
         min={min}
         max={max}
         step={step}
@@ -257,10 +285,10 @@ export function Dialog({
         e.preventDefault();
         onClose();
       }}
-      className="m-auto max-h-[90dvh] w-[min(30rem,94vw)] rounded-sm bg-white p-5 text-ink"
+      className="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-lg animate-rise rounded-t-[32px] bg-white p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-ink md:my-auto md:rounded-[32px] md:p-6"
     >
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 id={id} className="font-display text-3xl font-bold">
+        <h2 id={id} className="font-display text-3xl font-extrabold">
           {title}
         </h2>
         <IconButton label="Close dialog" onClick={onClose}>

@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^6.0.0",
+    "@fontsource-variable/red-hat-display": "^6.0.0",
     "@fontsource/barlow-condensed": "^6.0.0",
-    "@fontsource/ibm-plex-mono": "^6.0.0",
     "@huggingface/transformers": "^4.3.2",
     "@mediabunny/aac-encoder": "^1.66.8",
     "@upstash/ratelimit": "^2.0.8",

@@ -1,8 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource/barlow-condensed/700.css";
 import "@fontsource-variable/dm-sans";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/500.css";
+import "@fontsource-variable/red-hat-display";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,7 +14,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#F3F5F6",
+  themeColor: "#FFDC32",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

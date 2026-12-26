@@ -10,17 +10,16 @@ import {
   ActionBar,
   Button,
   Icon,
-  IconButton,
   Notice,
   Poster,
   Segmented,
   Slider,
   StepHead,
-  Tab,
   timecode,
   Toggle,
 } from "./kit";
 import { Monitor, usePlayback, usePlayhead, type Playback } from "./player";
+import { useRewards } from "./rewards";
 import { Trim } from "./trim";
 import { useListening } from "./use-listening";
 
@@ -52,7 +51,7 @@ function Filmstrip({
     }
   }, [selected]);
   return (
-    <ol ref={strip} aria-label="Shots in your reel" className="relative flex gap-0.5 overflow-x-auto bg-stage p-1">
+    <ol ref={strip} aria-label="Shots in your reel" className="relative -mx-4 flex gap-2 overflow-x-auto px-4 py-1.5 [scrollbar-width:none] md:mx-0 md:px-1">
       {timeline.segments.map((s) => {
         const clip = s.shot.clipId ? clips.get(s.shot.clipId) : undefined;
         const at = (frame - s.startFrame) / s.frames;
@@ -64,7 +63,7 @@ function Filmstrip({
               aria-current={active ? "true" : undefined}
               aria-label={`Shot ${s.index + 1}, ${(s.frames / FPS).toFixed(1)} seconds: ${s.shot.line || "no script"}`}
               onClick={() => onSelect(s)}
-              className="relative block h-22 w-full overflow-hidden rounded-[3px] outline-offset-[-3px] aria-[current]:ring-3 aria-[current]:ring-signal aria-[current]:ring-inset"
+              className="relative block h-16 w-full overflow-hidden rounded-2xl aria-[current]:ring-4 aria-[current]:ring-ink md:h-20"
             >
               {clip ? (
                 <span className="flex h-full">
@@ -75,20 +74,22 @@ function Filmstrip({
                   ))}
                 </span>
               ) : (
-                <span className="grid h-full place-items-center overflow-hidden bg-signal px-1.5 pt-8 pb-1 font-display text-sm leading-none font-bold">
-                  <span className="line-clamp-3">{s.shot.line}</span>
+                <span className="grid h-full place-items-center overflow-hidden bg-white px-2 pt-5 pb-1 font-reel text-xs leading-none font-bold">
+                  <span className="line-clamp-2">{s.shot.line}</span>
                 </span>
               )}
-              <span className={`absolute top-0 left-0 ${active ? "" : "[&>span]:bg-stage [&>span]:text-white"}`}>
-                <Tab n={s.index + 1} active={active} />
+              <span
+                className={`absolute top-1.5 left-1.5 grid size-6 place-items-center rounded-full font-display text-sm font-extrabold ${active ? "bg-signal" : "bg-white"}`}
+              >
+                {s.index + 1}
               </span>
               {clip && (
-                <span className="absolute right-0 bottom-0 bg-stage px-1.5 py-0.5 font-mono text-xs text-white">
+                <span className="absolute right-1.5 bottom-1.5 rounded-full bg-stage/85 px-1.5 text-xs font-semibold text-white tabular-nums">
                   {(s.frames / FPS).toFixed(1)}s
                 </span>
               )}
               {at >= 0 && at < 1 && (
-                <span className="absolute inset-y-0 w-0.5 bg-rec" style={{ left: `${at * 100}%` }} />
+                <span className="absolute inset-y-0 w-1 rounded-full bg-rec ring-2 ring-white" style={{ left: `${at * 100}%` }} />
               )}
             </button>
           </li>
@@ -137,19 +138,21 @@ function CaptionText({ shot }: { shot: Shot }) {
         onFocus={() => setDraft({ text, base: shown })}
         onChange={(e) => void change(e.target.value, draft?.base ?? shown)}
         onBlur={() => setDraft(null)}
-        className="mt-1 block w-full resize-y rounded-sm border border-rule bg-white p-3 text-base font-normal"
+        className="field mt-2 resize-none"
       />
     </label>
   );
 }
 
+type Tool = "words" | "trim" | "shot";
+
 function ShotPanel({
+  tool,
   shot,
-  number,
   onTrim,
 }: {
+  tool: Tool;
   shot: Shot;
-  number: number;
   onTrim: (edge: "start" | "end") => void;
 }) {
   const { clips, project, update, updateShot, setStep } = useStudio();
@@ -170,80 +173,75 @@ function ShotPanel({
   const landscape = clip && clip.width / clip.height > 9 / 16 + 0.02;
   const tall = clip && clip.width / clip.height < 9 / 16 - 0.02;
 
+  if (tool === "words")
+    return clip ? (
+      <CaptionText shot={shot} />
+    ) : (
+      <label className="block text-sm font-semibold">
+        Text on the card
+        <textarea
+          rows={3}
+          value={shot.line}
+          onChange={(e) => updateShot(shot.id, { line: e.target.value })}
+          className="field mt-2 resize-none"
+        />
+      </label>
+    );
+  if (tool === "trim")
+    return clip ? (
+      <Trim
+        key={clip.id}
+        clip={clip}
+        shot={shot}
+        onChange={(patch, edge) => {
+          updateShot(shot.id, patch);
+          onTrim(edge);
+        }}
+      />
+    ) : (
+      <p className="py-4 text-center text-soft">A text card stays up just long enough to read. Nothing to trim.</p>
+    );
   return (
-    <section aria-label={`Shot ${number}`} className="border border-rule bg-white">
-      <div className="flex items-center gap-3 border-b border-rule pr-2">
-        <span className="pl-[3px]">
-          <Tab n={number} active />
-        </span>
-        <p className="flex-1 truncate py-3 font-semibold">{shot.line || "Your video"}</p>
-        <IconButton label="Move shot earlier" disabled={others[0]?.id === shot.id} onClick={() => swap(-1)}>
-          <Icon name="back" />
-        </IconButton>
-        <IconButton label="Move shot later" disabled={others.at(-1)?.id === shot.id} onClick={() => swap(1)}>
-          <Icon name="arrow" />
-        </IconButton>
-      </div>
-      <div className="grid gap-5 p-4">
-        {clip ? (
-          <>
-            <CaptionText shot={shot} />
-            <Trim
-              key={clip.id}
-              clip={clip}
-              shot={shot}
-              onChange={(patch, edge) => {
-                updateShot(shot.id, patch);
-                onTrim(edge);
-              }}
+    <div className="grid gap-4">
+      {clip && (landscape || tall) && (
+        <div className="grid gap-3">
+          <Segmented
+            label="Framing"
+            value={shot.framing}
+            options={[
+              { value: "fill", label: "Fill the screen" },
+              { value: "fit", label: "Show it all" },
+            ]}
+            onChange={(framing) => updateShot(shot.id, { framing })}
+          />
+          {shot.framing === "fill" && (
+            <Slider
+              label={landscape ? "Slide left or right" : "Slide up or down"}
+              value={shot.focus}
+              min={0}
+              max={1}
+              step={0.01}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(focus) => updateShot(shot.id, { focus })}
             />
-            {(landscape || tall) && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <p className="mb-1 text-sm font-semibold">Framing</p>
-                  <Segmented
-                    label="Framing"
-                    value={shot.framing}
-                    options={[
-                      { value: "fill", label: "Fill the screen" },
-                      { value: "fit", label: "Show it all" },
-                    ]}
-                    onChange={(framing) => updateShot(shot.id, { framing })}
-                  />
-                </div>
-                {shot.framing === "fill" && (
-                  <Slider
-                    label={landscape ? "Slide left or right" : "Slide up or down"}
-                    value={shot.focus}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    format={(v) => `${Math.round(v * 100)}%`}
-                    onChange={(focus) => updateShot(shot.id, { focus })}
-                  />
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          <label className="block text-sm font-semibold">
-            Text on the card
-            <textarea
-              rows={2}
-              value={shot.line}
-              onChange={(e) => updateShot(shot.id, { line: e.target.value })}
-              className="mt-1 block w-full resize-y rounded-sm border border-rule bg-white p-3 text-base font-normal"
-            />
-          </label>
-        )}
-        <div className="-mt-2 -ml-4">
-          <Button variant="quiet" onClick={() => setStep("shoot")}>
-            <Icon name="camera" />
-            {clip ? "Film or replace this shot" : "Film this instead"}
-          </Button>
+          )}
         </div>
+      )}
+      <div className="flex gap-2 *:flex-1">
+        <Button aria-label="Move shot earlier" disabled={others[0]?.id === shot.id} onClick={() => swap(-1)}>
+          <Icon name="back" />
+          Earlier
+        </Button>
+        <Button aria-label="Move shot later" disabled={others.at(-1)?.id === shot.id} onClick={() => swap(1)}>
+          Later
+          <Icon name="arrow" />
+        </Button>
       </div>
-    </section>
+      <Button onClick={() => setStep("shoot")}>
+        <Icon name="camera" />
+        {clip ? "Film or replace this shot" : "Film this instead"}
+      </Button>
+    </div>
   );
 }
 
@@ -252,9 +250,8 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
   const { style } = project;
   const set = (patch: Partial<typeof style>) => update((p) => ({ style: { ...p.style, ...patch } }));
   return (
-    <section aria-label="Look" className="border border-rule bg-white p-4">
-      <h2 className="mb-1 font-display text-2xl font-bold">Look</h2>
-      <Toggle label="Captions" checked={style.captionsOn} onChange={(captionsOn) => set({ captionsOn })} />
+    <div>
+      <Toggle label="Show captions" checked={style.captionsOn} onChange={(captionsOn) => set({ captionsOn })} />
       {style.captionsOn && (
         <div className="grid gap-4 pt-2 sm:grid-cols-2">
           <div className="sm:col-span-2">
@@ -293,7 +290,7 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
               <select
                 value={project.language}
                 onChange={(e) => update({ language: e.target.value })}
-                className="mt-1 block min-h-11 w-full rounded-sm border border-rule bg-white px-3 text-base font-normal"
+                className="mt-1 block min-h-11 w-full rounded-full bg-mist px-4 text-base font-normal"
               >
                 {LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code}>
@@ -308,7 +305,7 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
           </div>
         </div>
       )}
-      <fieldset className="mt-3 border-t border-rule pt-3">
+      <fieldset className="mt-3">
         <legend className="float-left mr-4 py-3 text-sm font-semibold">Colour</legend>
         <div className="flex justify-end">
           {ACCENTS.map((a) => (
@@ -323,19 +320,21 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
               />
               <span
                 style={{ background: a.value }}
-                className="size-8 rounded-sm border border-soft peer-checked:ring-3 peer-checked:ring-ink peer-checked:ring-offset-2 peer-focus-visible:outline-3 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-[#1861bb]"
+                className="size-8 rounded-full border border-soft peer-checked:ring-3 peer-checked:ring-ink peer-checked:ring-offset-2 peer-focus-visible:outline-3 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-[#1861bb]"
               />
             </label>
           ))}
         </div>
       </fieldset>
       <Toggle label="Zoom in on every other shot" checked={style.punchIn} onChange={(punchIn) => set({ punchIn })} />
-    </section>
+    </div>
   );
 }
 
 export function CutStep() {
   const { project, clips, timeline, setStep } = useStudio();
+  const { cheer, advance } = useRewards();
+  const [tool, setTool] = useState<Tool | "style">("words");
   const playback = usePlayback();
   const { status, finished, refresh, run, cancel } = useListening();
   const segments = timeline.segments;
@@ -344,6 +343,30 @@ export function CutStep() {
     (p) => segments.find((s) => p.frame >= s.startFrame && p.frame < s.startFrame + s.frames)?.shot.id,
   );
   const selected = segments.find((s) => s.shot.id === atPlayhead) ?? segments[0];
+  const [seen, setSeen] = useState<readonly string[]>([]);
+  const current = useRef<Segment | undefined>(undefined);
+  // A shot counts as checked once it has been played past its middle.
+  useEffect(
+    () => {
+      const stop = playback.subscribe(() => {
+        const { playing, frame } = playback.state;
+        const s = segments.find((x) => frame >= x.startFrame && frame < x.startFrame + x.frames);
+        if (!playing || !s || frame < s.startFrame + s.frames / 2 || current.current === s) return;
+        current.current = s;
+        setSeen((ids) => (ids.includes(s.shot.id) ? ids : [...ids, s.shot.id]));
+      });
+      return () => void stop();
+    },
+    [playback, segments],
+  );
+  const checked = segments.filter((s) => seen.includes(s.shot.id)).length;
+  const watched = segments.length > 0 && checked === segments.length;
+  const cheered = useRef(false);
+  useEffect(() => {
+    if (!watched || cheered.current) return;
+    cheered.current = true;
+    cheer("Every shot checked");
+  }, [watched, cheer]);
   const pending = useRef<{ id: string; edge: "start" | "end" } | null>(null);
 
   // After a trim lands on the timeline, show the frame at the edge being moved.
@@ -380,81 +403,101 @@ export function CutStep() {
 
   if (!selected) {
     return (
-      <>
-        <StepHead title="Cut">There are no shots to cut yet.</StepHead>
-        <Button variant="primary" onClick={() => setStep("shoot")}>
-          <Icon name="back" />
-          Shoot
+      <div className="px-4 md:px-0">
+        <StepHead title="Cut it">There’s nothing to cut yet.</StepHead>
+        <Button variant="dark" size="lg" className="w-full" onClick={() => setStep("shoot")}>
+          <Icon name="camera" />
+          Film something
         </Button>
-      </>
+      </div>
     );
   }
   return (
-    <>
-      <StepHead title="Cut">Already assembled. Fix anything that’s off.</StepHead>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[minmax(0,1fr)_320px] md:gap-10">
-        <div className="min-w-0 md:order-2">
-          <div className="md:sticky md:top-6">
-            <Monitor playback={playback} />
-          </div>
+    <div className="grid grow grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_1fr] md:grid-cols-[330px_minmax(0,1fr)] md:grid-rows-none md:items-start md:gap-10">
+      <div className="px-4 pb-3 md:sticky md:top-6 md:px-0">
+        <Monitor playback={playback} />
+      </div>
+      <div className="flex min-w-0 flex-col max-md:contents">
+        <div className="min-w-0 px-4 max-md:order-first md:px-0">
+          <StepHead
+            title="Cut it"
+            compact
+            meter={{ value: checked / segments.length, label: `${checked} of ${segments.length} checked` }}
+          >
+            {watched ? "You’ve seen every shot. Happy with it?" : "It’s already joined up. Press play and check each shot."}
+          </StepHead>
         </div>
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5">
-          <div>
+        <div className="flex min-w-0 grow flex-col">
+          <div className="min-w-0 px-4 pb-3 md:px-0">
             <Filmstrip
               playback={playback}
               selected={selected.shot.id}
               onSelect={(s) => playback.player?.seek(s.startFrame)}
             />
             {left > 0 && (
-              <p className="mt-2 text-sm text-soft">
+              <p className="mt-1 text-sm text-umber">
                 {left === 1 ? "1 line isn’t" : `${left} lines aren’t`} in the reel because nothing was filmed.
               </p>
             )}
           </div>
-          {timeline.seconds > MAX_REEL_SECONDS && (
-            <Notice tone="error">
-              This is {timecode(timeline.seconds)} long. Reels can be up to 3 minutes, so trim something before you
-              finish.
-            </Notice>
-          )}
-          {status.state === "working" && (
-            <Notice tone="info" action={<Button variant="quiet" onClick={cancel}>Cancel</Button>}>
-              {status.progress.phase === "download"
-                ? `Getting the caption engine, ${Math.round(status.progress.fraction * 100)}%. This happens once.`
-                : `Matching captions to your voice, shot ${status.done + 1} of ${status.total}. You can keep editing.`}
-            </Notice>
-          )}
-          {status.state === "failed" && (
-            <Notice tone="error" action={<Button onClick={listen}>Try again</Button>}>
-              Captions couldn’t be matched to your voice. They’re timed by estimate and still work; you can correct the
-              words below.
-            </Notice>
-          )}
-          {status.state === "idle" && rough && (
-            <Notice tone="info" action={<Button onClick={listen}>Match to my voice</Button>}>
-              Caption timing is estimated from your script. Matching it to your voice downloads about 80 MB once; your
-              video never leaves this device.
-            </Notice>
-          )}
-          <ShotPanel
-            key={selected.shot.id}
-            shot={selected.shot}
-            number={selected.index + 1}
-            onTrim={(edge) => (pending.current = { id: selected.shot.id, edge })}
-          />
-          <LookPanel busy={status.state === "working"} onListen={listen} />
+          <section aria-label={`Shot ${selected.index + 1}`} className="sheet">
+            <Segmented<Tool | "style">
+              label="Tools"
+              value={tool}
+              options={[
+                { value: "words", label: "Words" },
+                { value: "trim", label: "Trim" },
+                { value: "shot", label: "Shot" },
+                { value: "style", label: "Style" },
+              ]}
+              onChange={setTool}
+            />
+            <div className="mt-4">
+              {tool === "style" ? (
+                <LookPanel busy={status.state === "working"} onListen={listen} />
+              ) : (
+                <ShotPanel
+                  key={selected.shot.id}
+                  tool={tool}
+                  shot={selected.shot}
+                  onTrim={(edge) => (pending.current = { id: selected.shot.id, edge })}
+                />
+              )}
+            </div>
+            <div className="mt-2">
+              {timeline.seconds > MAX_REEL_SECONDS && (
+                <Notice tone="error">
+                  This is {timecode(timeline.seconds)} long. Reels can be up to 3 minutes, so trim something before you
+                  finish.
+                </Notice>
+              )}
+              {status.state === "working" && (
+                <Notice tone="info" action={<Button variant="quiet" onClick={cancel}>Cancel</Button>}>
+                  {status.progress.phase === "download"
+                    ? `Getting the caption engine, ${Math.round(status.progress.fraction * 100)}%. This happens once.`
+                    : `Matching captions to your voice, shot ${status.done + 1} of ${status.total}. You can keep editing.`}
+                </Notice>
+              )}
+              {status.state === "failed" && (
+                <Notice tone="error" action={<Button className="bg-white!" onClick={listen}>Try again</Button>}>
+                  Captions couldn’t be matched to your voice. They’re timed by estimate and still work.
+                </Notice>
+              )}
+              {status.state === "idle" && rough && tool === "words" && (
+                <Notice tone="info" action={<Button className="bg-white!" onClick={listen}>Match to my voice</Button>}>
+                  Caption timing is a good guess. To match your voice exactly, download 80 MB once.
+                </Notice>
+              )}
+            </div>
+            <ActionBar>
+              <Button variant="primary" size="lg" onClick={() => advance("finish")}>
+                Finish it
+                <Icon name="arrow" />
+              </Button>
+            </ActionBar>
+          </section>
         </div>
       </div>
-      <ActionBar>
-        <Button variant="quiet" onClick={() => setStep("shoot")}>
-          <Icon name="back" />
-          Shoot
-        </Button>
-        <Button variant="primary" size="lg" onClick={() => setStep("finish")}>
-          Finish
-          <Icon name="arrow" />
-        </Button>
-      </ActionBar>
-    </>
+    </div>
   );
 }

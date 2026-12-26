@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
-import { newShot, speakingSeconds, splitIntoLines } from "@/core/project";
+import { countWords, newShot, speakingSeconds, splitIntoLines } from "@/core/project";
 import { MAX_REEL_SECONDS, TONES, type Shot } from "@/core/types";
 import { useStudio } from "@/state/studio";
 import {
@@ -14,10 +14,9 @@ import {
   Notice,
   Poster,
   StepHead,
-  Tab,
-  timecode,
   useErrorText,
 } from "./kit";
+import { useRewards } from "./rewards";
 
 const prompts = [
   ["Hook", "What would make someone stop scrolling?"],
@@ -33,6 +32,15 @@ const tones = {
   chatty: ["Talk to a friend", "So, I tried a phone-free morning."],
   rally: ["Get us moving", "Let’s take our mornings back together."],
 };
+
+/** A word on the script so far. The lengths are about holding attention, not a score. */
+function coach(lines: number, seconds: number): string {
+  if (!lines) return "Start with a line that stops the scroll. One is enough.";
+  if (seconds > MAX_REEL_SECONDS) return "Too long for a reel. Lose a few lines.";
+  if (seconds > 60) return "Getting long. The best ones are under a minute.";
+  if (seconds >= 15) return "That’s a great length. Film it whenever you like.";
+  return lines === 1 ? "There’s your hook. What happened next?" : "It’s coming together. Bring it home.";
+}
 
 function Grow(props: ComponentProps<"textarea">) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -53,6 +61,7 @@ function Grow(props: ComponentProps<"textarea">) {
 export function WriteStep() {
   const { project, clips, ai, update, removeClip } = useStudio();
   const { idea, tone } = project;
+  const { advance } = useRewards();
   const [initial] = useState(() => prompts.map(() => newShot()));
   const shots = project.shots.length ? project.shots : initial;
   const [selected, select] = useState("");
@@ -82,6 +91,8 @@ export function WriteStep() {
   }, [shots]);
   const total = shots.reduce((sum, s) => sum + speakingSeconds(s.line), 0);
   const started = shots.some((s) => s.line.trim() || s.clipId);
+  const written = shots.filter((s) => s.line.trim()).length;
+  const longLine = shots.some((s) => countWords(s.line) > 22 && splitIntoLines(s.line).length > 1);
   function replace(next: Shot[], focus?: Shot, pos = 0) {
     if (focus) {
       select(focus.id);
@@ -139,13 +150,7 @@ export function WriteStep() {
     replace(next, next[0]);
   }
   function upload() {
-    const shot = newShot();
-    update({
-      shots: started
-        ? [...shots.filter((s) => s.line.trim() || s.clipId || s.direction), shot]
-        : [shot],
-      step: "shoot",
-    });
+    update({ shots: [newShot()], step: "shoot" });
   }
   async function assist(how?: "shorter" | "punchier" | "plainer") {
     if (
@@ -199,75 +204,46 @@ export function WriteStep() {
     }
   }
   return (
-    <>
-      <div className="flex flex-wrap items-start justify-between gap-x-2">
-        <StepHead title="Write">
-          {started
-            ? "One line per shot. Write it how you’d say it."
-            : "Write it, film it line by line, download a captioned reel."}
+    <div className="mx-auto flex w-full max-w-2xl grow flex-col">
+      <div className="px-4 md:px-0">
+        <StepHead
+          title="Write it"
+          meter={{ value: total / 60, label: `${Math.round(total)}s of 60s` }}
+        >
+          {coach(written, total)}
         </StepHead>
-        <Button disabled={busy} onClick={upload} className="mb-4 md:mt-3">
-          <Icon name="upload" />I already have a video
-        </Button>
       </div>
-      <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="min-w-0">
-          <label htmlFor="idea" className="mb-2 block text-lg font-bold">
-            What do you want people to take away?
-          </label>
-          <Grow
-            id="idea"
-            value={idea}
-            onChange={(e) => update({ idea: e.target.value })}
-            onPaste={(e) => {
-              if (started || idea.trim()) return;
-              const text = e.clipboardData.getData("text");
-              if (!/[\r\n]/.test(text)) return;
-              const rows = splitIntoLines(text).map((line) => newShot(line));
-              if (!rows.length) return;
-              e.preventDefault();
-              replace(rows, rows[0]);
-            }}
-            placeholder="Jot down your idea or paste a script…"
-            className="block min-h-24 w-full resize-none rounded-sm bg-white px-5 py-4 text-lg shadow-[inset_0_0_0_1px_var(--color-rule)] placeholder:text-soft"
-          />
-          <div className="mt-4 mb-1 flex flex-wrap items-center justify-between gap-x-2">
-            <h2 className="text-lg font-bold">
-              Script{" "}
-              <span className="ml-1 font-mono text-sm font-normal text-soft">
-                {timecode(total)} / 01:00
-              </span>
-            </h2>
-            <div className="flex gap-1">
-              <Button
-                className="px-1"
-                variant="quiet"
-                disabled={busy || (!idea.trim() && !started)}
-                onClick={splitScript}
-              >
-                Split into lines
-              </Button>
-              {ai && (
-                <Button
-                  disabled={busy || idea.trim().length < 3}
-                  onClick={() => {
-                    setError("");
-                    setDraft(true);
-                  }}
-                >
-                  Draft it for me
-                </Button>
-              )}
+      <div className="sheet">
+          {(ai || idea.trim()) && (
+            <div className="mb-4">
+              <label htmlFor="idea" className="mb-2 block font-display text-lg font-bold">
+                What’s it about?
+              </label>
+              <Grow
+                id="idea"
+                value={idea}
+                onChange={(e) => update({ idea: e.target.value })}
+                placeholder="Your idea, in a few words"
+                className="field resize-none"
+              />
+              <div className="mt-2 flex justify-end gap-2">
+                {ai ? (
+                  <Button
+                    disabled={busy || idea.trim().length < 3}
+                    onClick={() => {
+                      setError("");
+                      setDraft(true);
+                    }}
+                  >
+                    Draft it for me
+                  </Button>
+                ) : (
+                  !started && <Button onClick={splitScript}>Split into lines</Button>
+                )}
+              </div>
             </div>
-          </div>
-          {total > 60 && (
-            <Notice tone={total > MAX_REEL_SECONDS ? "error" : "info"}>
-              {total > MAX_REEL_SECONDS
-                ? "Over the 3 minute limit. Shorten the script or trim clips in Cut."
-                : "Aim for a minute. You can go up to 3 minutes."}
-            </Notice>
           )}
-          <ol className="divide-y divide-rule rounded-sm border border-rule bg-white">
+          <ol className="grid gap-2.5">
             {shots.map((s, i) => {
               const chosen = active.id === s.id;
               const undo = undos[s.id];
@@ -275,7 +251,7 @@ export function WriteStep() {
               return (
                 <li
                   key={s.id}
-                  className="flex items-start gap-2 py-2 pr-2 md:gap-4 md:pr-3"
+                  className={`flex items-start gap-3 rounded-3xl py-2 pr-3 pl-2.5 transition-colors ${chosen ? "bg-white ring-3 ring-signal ring-inset" : "bg-mist"}`}
                   onFocus={() => {
                     if (!chosen) {
                       select(s.id);
@@ -283,10 +259,15 @@ export function WriteStep() {
                     }
                   }}
                 >
-                  <div className="mt-1">
-                    <Tab n={i + 1} active={chosen} />
+                  <div className="mt-1 grid justify-items-center gap-1">
+                    <span
+                      key={String(!!s.line.trim())}
+                      className={`grid size-9 place-items-center rounded-full font-display text-lg font-bold ${s.line.trim() ? "animate-pop bg-signal" : "bg-white text-soft"}`}
+                    >
+                      {i + 1}
+                    </span>
                     {clip && (
-                      <span className="ml-2 block h-10 w-7 overflow-hidden rounded-[3px]">
+                      <span className="block h-10 w-7 overflow-hidden rounded-lg">
                         <Poster clip={clip} />
                       </span>
                     )}
@@ -297,7 +278,7 @@ export function WriteStep() {
                         id={s.id}
                         aria-label={`Line ${i + 1}`}
                         readOnly={busy}
-                        className="min-h-11 min-w-0 flex-1 resize-none overflow-hidden rounded-[2px] py-2 focus-visible:outline-2 focus-visible:outline-offset-1 text-[17px] leading-7 font-medium placeholder:font-normal placeholder:text-soft"
+                        className="min-h-11 min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-2 outline-none! text-[17px] leading-7 font-medium placeholder:font-normal placeholder:text-soft"
                         placeholder={prompts[i]?.[0] ?? "Your next line"}
                         value={s.line}
                         onChange={(e) => edit(i, { line: e.target.value })}
@@ -329,8 +310,8 @@ export function WriteStep() {
                           }
                         }}
                       />
-                      <span className="mt-3 font-mono text-xs text-soft">
-                        {Math.round(speakingSeconds(s.line))}s
+                      <span className="mt-3 text-xs font-semibold text-soft tabular-nums">
+                        {s.line.trim() && `${Math.round(speakingSeconds(s.line))}s`}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center">
@@ -341,7 +322,7 @@ export function WriteStep() {
                           placeholder="How to film it"
                           value={s.direction}
                           onChange={(e) => edit(i, { direction: e.target.value })}
-                          className="min-h-11 min-w-24 flex-1 text-base text-soft placeholder:text-soft md:text-sm"
+                          className="min-h-11 min-w-24 flex-1 rounded-full bg-transparent text-base outline-offset-0 text-soft placeholder:text-soft md:text-sm"
                         />
                       )}
                       {chosen && (
@@ -353,7 +334,7 @@ export function WriteStep() {
                                   {(["shorter", "punchier", "plainer"] as const).map((h) => (
                                     <Button
                                       key={h}
-                                      className="px-2 capitalize"
+                                      className="px-3 capitalize"
                                       variant="quiet"
                                       disabled={busy}
                                       onClick={() => assist(h)}
@@ -365,7 +346,7 @@ export function WriteStep() {
                               ) : (
                                 <Button
                                   variant="quiet"
-                                  className="px-1"
+                                  className="px-3"
                                   onClick={() => {
                                     setError("");
                                     setRewrite(true);
@@ -424,64 +405,46 @@ export function WriteStep() {
           </ol>
           {busy && !draft && <p role="status">Rewriting line…</p>}
           {error && !draft && <Notice tone="error">{error}</Notice>}
-          <Button
-            variant="quiet"
-            disabled={busy}
-            className="mt-1"
-            onClick={() => {
-              const s = newShot();
-              replace([...shots, s], s);
-            }}
-          >
-            <Icon name="plus" />
-            Add line
-          </Button>
+          <div className="mt-3 flex flex-wrap gap-2 *:flex-1">
+            <Button
+              disabled={busy}
+              onClick={() => {
+                const s = newShot();
+                replace([...shots, s], s);
+              }}
+            >
+              <Icon name="plus" />
+              Add line
+            </Button>
+            {longLine && (
+              <Button disabled={busy} onClick={splitScript}>
+                Split into lines
+              </Button>
+            )}
+            {!started && (
+              <Button disabled={busy} onClick={upload}>
+                <Icon name="upload" />I have a video
+              </Button>
+            )}
+          </div>
+          {!started && (
+            <p className="mt-4 text-center text-sm text-soft">
+              Got a script? Paste it into the first line. Free, no account, and your video stays on this device.
+            </p>
+          )}
           <ActionBar>
-            <span className="text-sm text-soft">Aim for 60s · 3 min max</span>
             <Button
               variant="primary"
               size="lg"
               disabled={!started || busy}
-              onClick={() =>
-                update({
-                  shots: shots.filter((s) => s.line.trim() || s.clipId || s.direction),
-                  step: "shoot",
-                })
-              }
+              onClick={() => {
+                update({ shots: shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
+                advance("shoot");
+              }}
             >
-              Shoot <Icon name="arrow" />
+              Film it <Icon name="arrow" />
             </Button>
           </ActionBar>
-        </div>
-        <aside className="sticky top-6 hidden lg:block">
-          <div className="mb-2 flex items-baseline justify-between">
-            <h2 className="text-lg font-bold">Prompter</h2>
-            <span className="font-mono text-xs text-soft">9:16</span>
-          </div>
-          <div className="relative flex aspect-9/16 flex-col justify-between overflow-hidden rounded-sm bg-signal p-6">
-            <div className="flex justify-between font-mono text-sm">
-              <span>LINE {String(current + 1).padStart(2, "0")}</span>
-              <span>{timecode(speakingSeconds(active.line))}</span>
-            </div>
-            <div className="my-4 overflow-y-auto wrap-anywhere" key={active.id}>
-              {active.line.trim() ? (
-                <p className="text-3xl leading-tight font-bold tracking-tight">{active.line}</p>
-              ) : (
-                <>
-                  <div className="mb-3 font-display text-[64px] leading-[.93] font-bold uppercase">
-                    {prompts[current]?.[0] ?? "Next line"}
-                  </div>
-                  <p className="text-xl leading-tight font-medium">
-                    {prompts[current]?.[1] ?? "What comes next?"}
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="border-t border-ink pt-3 text-sm font-medium wrap-anywhere">
-              {active.direction || "Read this line as you record."}
-            </div>
-          </div>
-        </aside>
       </div>
       {ai && (
         <Dialog
@@ -496,7 +459,7 @@ export function WriteStep() {
           {TONES.map((t) => (
             <button
               key={t}
-              className="block w-full border-l-4 border-transparent px-3 py-2 text-left aria-pressed:border-signal aria-pressed:bg-paper"
+              className="mb-2 block w-full rounded-3xl bg-mist px-4 py-3 text-left aria-pressed:bg-butter aria-pressed:ring-3 aria-pressed:ring-signal aria-pressed:ring-inset"
               aria-pressed={t === tone}
               onClick={() => update({ tone: t })}
             >
@@ -510,6 +473,6 @@ export function WriteStep() {
           </Button>
         </Dialog>
       )}
-    </>
+    </div>
   );
 }

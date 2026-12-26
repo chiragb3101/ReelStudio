@@ -22,9 +22,19 @@ function meanVolume(path: string, from: number, seconds: number): number {
   return Number(/mean_volume: (-?[\d.]+|-inf)/.exec(log)?.[1].replace("-inf", "-999"));
 }
 
-async function goTo(page: Page, step: "Shoot" | "Cut" | "Finish") {
-  await page.getByRole("button", { name: step, exact: true }).last().click();
-  await expect(page.getByRole("heading", { level: 1, name: step })).toBeVisible();
+/** Complete a step, see its arc close and move on. */
+async function goTo(page: Page, step: "Film" | "Cut" | "Finish") {
+  const button = page.getByRole("button", { name: `${step} it`, exact: true });
+  await button.click();
+  const win = page.getByRole("dialog");
+  await expect(win.getByRole("heading", { name: /done$/ })).toBeVisible();
+  await win.getByRole("button", { name: `${step} it` }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `${step} it` })).toBeVisible();
+}
+
+async function make(page: Page) {
+  await page.getByRole("button", { name: "Make the video" }).click();
+  await page.getByRole("dialog", { name: "Reel finished" }).getByRole("button").click({ timeout: 120_000 });
 }
 
 async function upload(page: Page, files: Parameters<FileChooser["setFiles"]>[0]) {
@@ -48,10 +58,12 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   await lines.nth(2).fill("Raise it until someone says no");
   await expect(page.getByRole("button", { name: /write it for me|draft it/i })).toHaveCount(0);
 
-  await goTo(page, "Shoot");
+  await goTo(page, "Film");
   await upload(page, [fixture("portrait.mp4"), fixture("landscape.mov")]);
-  await expect(page.getByRole("button", { name: /^Replay/ })).toHaveCount(2, { timeout: 30_000 });
-  await page.getByRole("button", { name: /text card/i }).last().click();
+  await expect(page.getByRole("button", { name: /^Shot \d, ready/ })).toHaveCount(2, { timeout: 30_000 });
+  await page.getByRole("button", { name: /^Shot 3, empty/ }).click();
+  await page.getByRole("button", { name: "Use a text card" }).click();
+  await expect(page.getByText("All shots filmed")).toBeVisible();
 
   await goTo(page, "Cut");
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue(HOOK);
@@ -61,9 +73,9 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   await goTo(page, "Finish");
   await expect(page.getByRole("textbox", { name: "Title" })).not.toBeEmpty();
   await expect(page.getByRole("textbox", { name: /ready to edit into a post/ })).toHaveValue(new RegExp(HOOK.slice(0, 20)));
-  await page.getByRole("button", { name: "Make the video" }).click();
+  await make(page);
   const button = page.getByRole("button", { name: "Download MP4" });
-  await expect(button).toBeVisible({ timeout: 120_000 });
+  await expect(button).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
   const path = info.outputPath("reel.mp4");
   await download.saveAs(path);
@@ -97,7 +109,7 @@ test("a take recorded in the app survives a reload and exports", async ({ page }
   await page.route(/huggingface\.co|hf\.co|jsdelivr\.net/, (r) => r.abort());
   await page.goto("/");
   await page.getByRole("textbox", { name: "Line 1", exact: true }).fill("This is a test of the camera.");
-  await goTo(page, "Shoot");
+  await goTo(page, "Film");
   await page.getByRole("button", { name: /^Record/ }).first().click();
   const camera = page.getByRole("dialog");
   await camera.getByRole("button", { name: /^(record|start)/i }).click();
@@ -111,9 +123,9 @@ test("a take recorded in the app survives a reload and exports", async ({ page }
   await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible();
   await goTo(page, "Cut");
   await goTo(page, "Finish");
-  await page.getByRole("button", { name: "Make the video" }).click();
+  await make(page);
   const button = page.getByRole("button", { name: "Download MP4" });
-  await expect(button).toBeVisible({ timeout: 120_000 });
+  await expect(button).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
   const path = info.outputPath("take.mp4");
   await download.saveAs(path);
@@ -121,14 +133,13 @@ test("a take recorded in the app survives a reload and exports", async ({ page }
   expect(readFileSync(path).length).toBeGreaterThan(100_000);
 });
 
-test("dead ends explain themselves", async ({ page }, info) => {
+test("dead ends explain themselves", async ({ page }) => {
   await page.goto("/");
-  if (info.project.name === "phone") await page.getByRole("button", { name: "Choose step" }).click();
-  await page.getByRole("button", { name: /finish/i }).last().click();
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
   await expect(page.getByText(/Add a clip or text card/)).toBeVisible();
 
   await page.getByRole("textbox", { name: "Line 1", exact: true }).fill("Hello there.");
-  await goTo(page, "Shoot");
+  await goTo(page, "Film");
   await upload(page, {
     name: "notes.mp4", mimeType: "video/mp4", buffer: Buffer.from("this is not a video"),
   });

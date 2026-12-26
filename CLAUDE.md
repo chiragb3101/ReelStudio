@@ -13,4 +13,6 @@ ReelStudio turns a script into a captioned vertical MP4, in the browser. Read RE
 - Throw `UserError` for anything the person can act on; its message is shown as is.
 - Never show canned text as AI output, and never run model output as code.
 - Reference a clip from a shot before awaiting, or `forgetUnused` in `src/state/studio.tsx` removes it.
+- Design for a 390px phone first, then check desktop. Yellow, white and near-black; soft shapes, no hard boxes. Progress feels like closing rings: the four-arc ring in `src/ui/ring.tsx` and real numbers. No mascots, faces, stickers, cartoon icons or confetti.
+- A step closes its arc once per reel (`Project.wins`, `src/ui/rewards.tsx`). Never reward something that did not happen.
 - npm is the package manager. Before finishing: `npm run lint && npm run typecheck && npm test && npm run test:e2e`.
