@@ -165,17 +165,52 @@ export async function importPicture(data: string, type: string, projectId: strin
   return { id: newId(), kind: "picture", projectId, blob, name: "Picture", duration: 0, width, height, hasAudio: false, poster: blob };
 }
 
+/** Longest side a picture is kept at: twice the reel's width is enough to zoom into. */
+const MAX_PICTURE = 2160;
+
+/** Take in somebody's own picture, such as a screenshot. */
+export async function importImage(file: Blob, name: string, projectId: string): Promise<Clip> {
+  const image = await createImageBitmap(file).catch(() => {
+    throw new UserError("This browser can't open that picture. A screenshot, PNG or JPEG works.");
+  });
+  const scale = Math.min(1, MAX_PICTURE / Math.max(image.width, image.height));
+  const width = Math.max(1, Math.round(image.width * scale));
+  const height = Math.max(1, Math.round(image.height * scale));
+  let blob: Blob = file;
+  if (scale < 1) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d")?.drawImage(image, 0, 0, width, height);
+    // PNG keeps the lettering of a screenshot sharp.
+    const type = file.type === "image/png" ? "image/png" : "image/jpeg";
+    const small = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
+    if (!small) throw new UserError("That picture is too large for this device. Crop it, then add it again.");
+    blob = small;
+  }
+  image.close();
+  return { id: newId(), kind: "picture", projectId, blob, name, duration: 0, width, height, hasAudio: false, poster: blob };
+}
+
+/** Keep a voice the person recorded. */
+export async function importRecording(recording: Blob, projectId: string): Promise<Clip> {
+  return voiceClip(await repackage(recording), projectId, "Your voice");
+}
+
 /** Keep a voice the app made. */
 export async function importVoice(data: string, type: string, projectId: string): Promise<Clip> {
-  const blob = fromBase64(data, type);
+  return voiceClip(fromBase64(data, type), projectId, "Voice");
+}
+
+async function voiceClip(blob: Blob, projectId: string, name: string): Promise<Clip> {
   const input = openInput(blob);
   try {
     const duration = await input.computeDuration();
     if (!(duration > 0.1)) throw new Error("no sound");
-    return { id: newId(), kind: "voice", projectId, blob, name: "Voice", duration, width: 0, height: 0, hasAudio: true, poster: null };
+    return { id: newId(), kind: "voice", projectId, blob, name, duration, width: 0, height: 0, hasAudio: true, poster: null };
   } catch (e) {
     console.error(e);
-    throw new UserError("The voice came back broken. Try again.");
+    throw new UserError("That voice can't be read. Try again.");
   } finally {
     input.dispose();
   }

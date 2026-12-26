@@ -6,13 +6,22 @@ const HOUR = 3_600_000;
 
 /** What each request costs us, in US cents, rounded up. Limits are counted in these. */
 export const CENTS: Record<AiRequest["task"], number> = {
-  reel: 4,
+  questions: 1,
+  /** Includes looking facts up on the web. */
+  script: 5,
+  plan: 4,
   graphic: 1,
   rewrite: 1,
   post: 1,
   voice: 1,
+  /** The least; reading is paid by the letter, see costOf. */
+  speak: 2,
   picture: 1,
 };
+export const costOf = (r: AiRequest): number =>
+  r.task === "speak" ? Math.max(CENTS.speak, Math.ceil(r.line.length / 40)) : CENTS[r.task];
+/** Copying a voice costs little, but the account holds only so many. */
+export const COPY_CENTS = 15;
 
 export interface Limits {
   perVisitorPerHour: number;

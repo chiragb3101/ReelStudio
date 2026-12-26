@@ -10,22 +10,33 @@ const file = (name: string) => readFileSync(`e2e/fixtures/${name}`).toString("ba
 const graphic = (kind: string, title = "", items: [string, number][] = [], prefix = "", suffix = "") => ({
   kind, title, prefix, suffix, items: items.map(([text, value]) => ({ text, value })),
 });
-const shot = (line: string, g: ReturnType<typeof graphic>, picture: string, transition: string, emphasis: string[]) => ({
-  line, direction: "Film it by a window, close up.", graphic: g, emphasis, transition,
-  picture: picture ? { prompt: picture, sig: "signed" } : null,
+const shot = (role: string, angle: string, g: ReturnType<typeof graphic>, extra: Record<string, unknown> = {}) => ({
+  role, angle, direction: "Look straight into the lens.", asset: "", graphic: g, emphasis: ["week"], transition: "cut",
+  picture: { prompt: "A desk by a window", sig: "signed" }, ...extra,
 });
-const REEL = {
-  title: "Win back your morning",
+const QUESTIONS = {
+  questions: [
+    { text: "Who is it for?", options: ["Busy parents", "Students", "Founders"] },
+    { text: "What made you build it?", options: ["My own chaos", "A friend asked"] },
+  ],
+  assets: [{ name: "Screenshot of your app", why: "People trust what they can see." }],
+};
+const SOURCE = { title: "How long tasks take, a study", url: "https://example.org/study" };
+const LINES = [
+  { line: "I kept losing my week, so I built an app.", sources: [] },
+  { line: "It shows the whole week on one screen.", sources: [] },
+  { line: "People guess task times wrong by 40 percent.", sources: [SOURCE] },
+  { line: "Try it on your next Monday.", sources: [] },
+];
+const PLAN = {
+  title: "Get your week back",
   accent: "yellow",
-  post: "Your first hour sets the tone.\n\n#morning",
+  post: "Your week, on one screen.\n\n#planning",
   shots: [
-    shot("Your phone gets the best hour of your day.", graphic("words", "Your phone gets the best hour of your day."), "", "cut", ["phone", "best"]),
-    shot("An hour a day is 365 hours a year.", graphic("number", "", [["hours a year", 365]]), "A phone on a bed", "zoom", ["365"]),
-    shot("Try water, light, then a walk.", graphic("list", "Instead", [["Water", 0], ["Light", 0], ["A walk", 0]]), "", "wipe", ["water"]),
-    shot("Scrolling feels like rest. Walking is rest.", graphic("versus", "", [["Scrolling", 0], ["Walking", 0]]), "", "cut", ["rest"]),
-    shot("Compare the minutes.", graphic("chart", "Minutes", [["Phone", 60], ["Walk", 20], ["Water", 1]], "", " min"), "", "fade", ["minutes"]),
-    shot("Wake, wait, then look.", graphic("flow", "", [["Wake", 0], ["Wait", 0], ["Look", 0]]), "", "cut", ["wait"]),
-    shot("Leave it in the kitchen tonight.", graphic("none"), "A kitchen at night", "zoom", ["kitchen"]),
+    shot("camera", "close", graphic("none")),
+    shot("asset", "close", graphic("none"), { picture: null, direction: "The week view" }),
+    shot("graphic", "close", graphic("number", "", [["off on task times", 40]], "", "%"), { transition: "zoom" }),
+    shot("camera", "walk", graphic("none"), { transition: "fade" }),
   ],
 };
 
@@ -33,6 +44,10 @@ interface Asked {
   task: string;
   line?: string;
   script?: string[];
+  lines?: { line: string }[];
+  ask?: string;
+  answers?: { question: string; answer: string }[];
+  assets?: { id: string; have: boolean }[];
   by?: string;
 }
 
@@ -41,32 +56,44 @@ async function standIn(
   page: Page,
   fail: Set<string> = new Set(),
   wait: (task: string) => Promise<void> = async () => undefined,
+  copiesVoices = false,
 ): Promise<Asked[]> {
   const asked: Asked[] = [];
+  await page.route(/huggingface\.co|hf\.co|jsdelivr\.net/, (r) => r.abort());
   await page.route("**/api/ai", async (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { available: true } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { available: true, copiesVoices } });
     const body = route.request().postDataJSON() as Asked;
     asked.push(body);
     await wait(body.task);
     if (fail.has(body.task)) return route.fulfill({ status: 502, json: { error: `No ${body.task} today.` } });
-    if (body.task === "voice") {
-      const words = (body.line ?? "").split(/\s+/);
-      return route.fulfill({
-        json: {
-          result: {
-            audio: file("voice.mp3"), type: "audio/mpeg",
-            words: words.map((text, i) => ({ text, start: (i * 2.2) / words.length, end: ((i + 0.8) * 2.2) / words.length })),
-          },
-        },
-      });
+    const answer = (result: unknown) => route.fulfill({ json: { result } });
+    switch (body.task) {
+      case "voice":
+      case "speak": {
+        const words = (body.line ?? "").split(/\s+/);
+        return answer({
+          audio: file("voice.mp3"), type: "audio/mpeg",
+          words: words.map((text, i) => ({ text, start: (i * 2.2) / words.length, end: ((i + 0.8) * 2.2) / words.length })),
+        });
+      }
+      case "picture":
+        return answer({ image: file("picture.jpg"), type: "image/jpeg" });
+      case "graphic":
+        return answer({ graphic: graphic("flow", "Asked for", [["One", 0], ["Two", 0]]), emphasis: [] });
+      case "questions":
+        return answer(QUESTIONS);
+      case "script":
+        return answer(
+          body.lines?.length
+            ? { reply: "The first line now opens on the problem.", lines: [{ line: "My week used to vanish by Tuesday.", sources: [] }, ...LINES.slice(1)] }
+            : { reply: "I led with why you built it.", lines: LINES },
+        );
+      default: {
+        const asset = body.assets?.[0]?.id ?? "";
+        const shots = (body.script ?? []).map((_, i) => ({ ...PLAN.shots[i % 4], ...(i === 1 ? { asset } : {}) }));
+        return answer({ ...PLAN, shots });
+      }
     }
-    if (body.task === "picture") return route.fulfill({ json: { result: { image: file("picture.jpg"), type: "image/jpeg" } } });
-    if (body.task === "graphic") {
-      return route.fulfill({ json: { result: { graphic: graphic("flow", "Asked for", [["One", 0], ["Two", 0]]), emphasis: [] } } });
-    }
-    const script = body.script ?? [];
-    const shots = script.length ? script.map((line, i) => ({ ...REEL.shots[i], line })) : REEL.shots;
-    return route.fulfill({ json: { result: { ...REEL, shots } } });
   });
   return asked;
 }
@@ -75,126 +102,6 @@ const volume = (path: string) => {
   const log = execFileSync("sh", ["-c", 'ffmpeg -hide_banner -i "$0" -vn -af volumedetect -f null - 2>&1', path]).toString();
   return Number(/mean_volume: (-?[\d.]+)/.exec(log)?.[1] ?? -999);
 };
-
-test("one idea becomes a finished video with nothing filmed", async ({ page }, info) => {
-  const problems: string[] = [];
-  page.on("pageerror", (e) => problems.push(e.message));
-  const asked = await standIn(page);
-  await page.goto("/");
-  await page.getByRole("textbox", { name: "Your idea" }).fill("why your first hour decides your day");
-  await page.getByRole("button", { name: "Tell a story" }).click();
-  await page.getByRole("button", { name: "Make my reel" }).click();
-
-  const win = page.getByRole("dialog", { name: "First cut ready" });
-  await expect(win).toBeVisible({ timeout: 60_000 });
-  expect(asked.filter((a) => a.task === "voice")).toHaveLength(7);
-  expect(asked.filter((a) => a.task === "picture")).toHaveLength(2);
-  await win.getByRole("button", { name: "Watch it" }).click();
-  await expect(page.getByRole("button", { name: /^Shot \d,/ })).toHaveCount(7);
-  await page.getByRole("button", { name: "Play", exact: true }).click();
-  await expect(page.getByText("Every shot checked").first()).toBeVisible({ timeout: 90_000 });
-
-  // It is all there after a reload, without asking for anything again.
-  const before = asked.length;
-  await expect(page.getByText("Saved on this device")).toBeAttached();
-  await page.reload();
-  await expect(page.getByRole("button", { name: /^Shot \d,/ })).toHaveCount(7);
-  await expect(page.getByText(/no voice yet|out of date|missing/)).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Finish it", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Finish it" }).click();
-  await page.getByRole("button", { name: "Make the video" }).click();
-  await page.getByRole("dialog", { name: "Reel finished" }).getByRole("button").click({ timeout: 150_000 });
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByRole("button", { name: "Download MP4" }).click(),
-  ]);
-  const path = info.outputPath("reel.mp4");
-  await download.saveAs(path);
-  const probe = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height,duration", "-of", "json", path]).toString();
-  const { streams } = JSON.parse(probe) as { streams: { codec_name: string; width?: number; height?: number; duration: string }[] };
-  expect(streams.find((s) => s.codec_name === "h264")).toMatchObject({ width: 1080, height: 1920 });
-  expect(streams.some((s) => s.codec_name === "aac")).toBe(true);
-  expect(Number(streams[0].duration)).toBeGreaterThan(14);
-  expect(volume(path)).toBeGreaterThan(-35);
-  expect(asked).toHaveLength(before);
-  expect(problems).toEqual([]);
-});
-
-test("a made scene can be changed, revoiced and filmed over", async ({ page }) => {
-  await page.route(/huggingface\.co|hf\.co|jsdelivr\.net/, (r) => r.abort());
-  const asked = await standIn(page);
-  await page.goto("/");
-  await page.getByRole("textbox", { name: "Your idea" }).fill("mornings");
-  await page.getByRole("button", { name: "Make my reel" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Watch it" }).click({ timeout: 60_000 });
-
-  const said = page.getByRole("textbox", { name: "What is said" });
-  await said.fill("Your phone steals your morning.");
-  await page.getByRole("button", { name: "Update voice" }).click();
-  await expect.poll(() => asked.at(-1)).toMatchObject({ task: "voice", line: "Your phone steals your morning." });
-  await expect(page.getByText("Recording the voice…")).toHaveCount(0);
-  await expect(page.getByText("out of date")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Update voice" })).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Shot", exact: true }).click();
-  await page.getByRole("button", { name: "Change the graphic" }).click();
-  const sheet = page.getByRole("dialog", { name: "Graphic" });
-  await sheet.getByRole("textbox", { name: "Ask for a change" }).fill("show it as steps");
-  await sheet.getByRole("button", { name: "Change it" }).click();
-  await expect(sheet.getByRole("button", { name: "Steps" })).toHaveAttribute("aria-pressed", "true");
-  await expect(sheet.getByRole("textbox", { name: "Part 1" })).toHaveValue("One");
-  await sheet.getByRole("button", { name: "Chart" }).click();
-  await sheet.getByRole("spinbutton", { name: "Value 1" }).fill("12.5");
-  await sheet.getByRole("button", { name: "Close dialog" }).click();
-
-  await page.getByRole("button", { name: "Film this instead" }).click();
-  await page.getByRole("button", { name: "More options" }).click();
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.getByRole("button", { name: "Upload a clip instead" }).click(),
-  ]);
-  await chooser.setFiles("e2e/fixtures/portrait.mp4");
-  await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Cut it", exact: true }).click();
-  await page.getByRole("button", { name: /^Shot 1,/ }).click();
-  await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue("Your phone steals your morning.");
-  await page.getByRole("button", { name: "Shot", exact: true }).click();
-  await page.getByRole("switch", { name: "Keep the made voice" }).click();
-  await page.getByRole("button", { name: "Words", exact: true }).click();
-  await expect(said).toBeVisible();
-});
-
-test("a voice that fails is said plainly and can be finished later", async ({ page }) => {
-  const fail = new Set(["reel"]);
-  await standIn(page, fail);
-  await page.goto("/");
-  await page.getByRole("textbox", { name: "Your idea" }).fill("mornings");
-  await page.getByRole("button", { name: "Make my reel" }).click();
-  await expect(page.getByText("No reel today.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Your idea" })).toHaveValue("mornings");
-
-  fail.clear();
-  fail.add("voice");
-  await page.getByRole("button", { name: "Make my reel" }).click();
-  await expect(page.getByText("Some scenes have no voice yet.")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  fail.clear();
-  await page.getByRole("button", { name: "Update voice" }).click();
-  await expect(page.getByText("Some scenes have no voice yet.")).toHaveCount(0, { timeout: 30_000 });
-});
-
-test("a written script is edited without a word being changed", async ({ page }) => {
-  const asked = await standIn(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "Write it myself" }).click();
-  await page.getByRole("textbox", { name: "Line 1", exact: true }).fill("My own first line.");
-  await page.getByRole("textbox", { name: "Line 2", exact: true }).fill("My own second line.");
-  await page.getByRole("button", { name: "Make it for me" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Watch it" }).click({ timeout: 60_000 });
-  expect(asked[0].script).toEqual(["My own first line.", "My own second line."]);
-  await expect(page.getByRole("textbox", { name: "What is said" })).toHaveValue("My own first line.");
-});
 
 /** Holds one task's answers until released. */
 function gate(task: string) {
@@ -211,47 +118,273 @@ function gate(task: string) {
   };
 }
 
+/** From an idea to a draft, skipping whatever is not under test. */
+async function draft(page: Page) {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your idea" }).fill("I built an app that plans my week");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Write a draft" }).click();
+  await expect(page.getByRole("textbox", { name: "Line 1", exact: true })).toHaveValue(LINES[0].line);
+}
+
+async function approve(page: Page) {
+  await page.getByRole("button", { name: "Approve script" }).click();
+  await page.getByRole("dialog", { name: "Script done" }).getByRole("button", { name: "Film it" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
+}
+
+/** Lets the app stand in for everything the person would film. */
+async function fillAll(page: Page) {
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("button", { name: "Fill the empty shots for me" }).click();
+  await page.getByRole("dialog", { name: "Read it for me" }).getByRole("button", { name: "Sarah" }).click();
+}
+
+async function toCut(page: Page) {
+  await page.getByRole("button", { name: "Cut it", exact: true }).click({ timeout: 60_000 });
+  await page.getByRole("dialog", { name: "Filming done" }).getByRole("button", { name: "Cut it" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Cut it" })).toBeVisible();
+}
+
+async function choose(page: Page, name: string, path: string) {
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name, exact: true }).click()]);
+  await chooser.setFiles(path);
+}
+
+async function sayIt(page: Page) {
+  await page.getByRole("button", { name: "Say it", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Say it" });
+  await sheet.getByRole("button", { name: "Record" }).click();
+  await expect(sheet.getByRole("button", { name: "Stop recording" })).toBeVisible();
+  await page.waitForTimeout(2500);
+  await sheet.getByRole("button", { name: "Stop recording" }).click();
+  await sheet.getByRole("button", { name: "Use it" }).click();
+  await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+}
+
+test("an idea, a screenshot and a few takes become a finished reel", async ({ page }, info) => {
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  const asked = await standIn(page);
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your idea" }).fill("I built an app that plans my week");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+
+  // Questions about this idea, one at a time, and something of theirs to show.
+  await expect(page.getByRole("heading", { level: 1, name: "Who is it for?" })).toBeVisible();
+  await page.getByRole("button", { name: "Students" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("textbox", { name: "In your own words" }).fill("I missed my sister's birthday");
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Students" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Screenshot of your app" })).toBeVisible();
+  await choose(page, "Add a picture or recording", "e2e/fixtures/screenshot.png");
+  await expect(page.getByText("screenshot.png")).toBeVisible();
+  await expect(page.getByText("Saved on this device")).toBeAttached();
+  await page.reload();
+  await expect(page.getByText("screenshot.png")).toBeVisible();
+  await page.getByRole("button", { name: "Write a draft" }).click();
+
+  // A draft made of their answers, that says where its facts come from.
+  const first = page.getByRole("textbox", { name: "Line 1", exact: true });
+  await expect(first).toHaveValue(LINES[0].line);
+  expect(asked[1]).toMatchObject({
+    task: "script",
+    answers: [{ answer: "Students" }, { answer: "I missed my sister's birthday" }],
+    assets: [{ have: true }],
+  });
+  await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveAttribute("href", SOURCE.url);
+
+  // Improved by talking about it, with a way back.
+  await page.getByRole("textbox", { name: "Ask for a change" }).fill("open on the problem");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(first).toHaveValue("My week used to vanish by Tuesday.");
+  await expect(page.getByText("The first line now opens on the problem.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo the last change" }).click();
+  await expect(first).toHaveValue(LINES[0].line);
+
+  // Nothing is planned or made before they approve.
+  expect(asked.map((a) => a.task)).toEqual(["questions", "script", "script"]);
+  await approve(page);
+  expect(asked.map((a) => a.task)).toEqual(["questions", "script", "script", "plan"]);
+
+  // Film: a close-up, their screenshot with their voice, a graphic with their voice, a walk.
+  await expect(page.getByText("Close-up")).toBeVisible();
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Shot 2,/ }).click();
+  await sayIt(page);
+  await expect(page.getByRole("button", { name: /^Shot 2, ready/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Shot 3,/ }).click();
+  await expect(page.getByRole("region", { name: /^Shot/ })).toHaveCount(1);
+  await sayIt(page);
+  await expect(page.getByText("Walking", { exact: true })).toBeVisible();
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByText("All shots ready").first()).toBeVisible({ timeout: 30_000 });
+  await toCut(page);
+
+  // Cut: it is already put together. Nothing was read out or drawn by the app.
+  await expect(page.getByRole("button", { name: /^Shot \d,/ })).toHaveCount(4);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(page.getByText("Every shot checked").first()).toBeVisible({ timeout: 90_000 });
+  expect(asked).toHaveLength(4);
+  await page.getByRole("button", { name: "Finish it", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Finish it" }).click();
+  await page.getByRole("button", { name: "Make the video" }).click();
+  await page.getByRole("dialog", { name: "Reel finished" }).getByRole("button").click({ timeout: 150_000 });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download MP4" }).click(),
+  ]);
+  const path = info.outputPath("reel.mp4");
+  await download.saveAs(path);
+  const probe = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height,duration", "-of", "json", path]).toString();
+  const { streams } = JSON.parse(probe) as { streams: { codec_name: string; width?: number; height?: number; duration: string }[] };
+  expect(streams.find((s) => s.codec_name === "h264")).toMatchObject({ width: 1080, height: 1920 });
+  expect(streams.some((s) => s.codec_name === "aac")).toBe(true);
+  expect(Number(streams[0].duration)).toBeGreaterThan(5);
+  expect(volume(path)).toBeGreaterThan(-45);
+  expect(problems).toEqual([]);
+});
+
+test("someone who will not film can have it filled, revoiced and filmed over later", async ({ page }) => {
+  const asked = await standIn(page);
+  await draft(page);
+  await approve(page);
+  await fillAll(page);
+  await toCut(page);
+  expect(asked.filter((a) => a.task === "voice")).toHaveLength(4);
+
+  const said = page.getByRole("textbox", { name: "What is said" });
+  await page.getByRole("button", { name: /^Shot 1,/ }).click();
+  await said.fill("My week was a mess.");
+  await page.getByRole("button", { name: "Update voice" }).click();
+  await expect.poll(() => asked.at(-1)).toMatchObject({ task: "voice", line: "My week was a mess." });
+  await expect(page.getByText("Recording the voice…")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Update voice" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Shot", exact: true }).click();
+  await page.getByRole("button", { name: /(Change|Add) (the|a) graphic/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Graphic" });
+  await sheet.getByRole("textbox", { name: "Ask for a change" }).fill("show it as steps");
+  await sheet.getByRole("button", { name: "Change it" }).click();
+  await expect(sheet.getByRole("button", { name: "Steps" })).toHaveAttribute("aria-pressed", "true");
+  await expect(sheet.getByRole("textbox", { name: "Part 1" })).toHaveValue("One");
+  await sheet.getByRole("button", { name: "Chart" }).click();
+  await sheet.getByRole("spinbutton", { name: "Value 1" }).fill("12.5");
+  await sheet.getByRole("button", { name: "Close dialog" }).click();
+
+  await page.getByRole("button", { name: "Film this instead" }).click();
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("button", { name: "Film it instead" }).click();
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Cut it", exact: true }).click();
+  await page.getByRole("button", { name: /^Shot 1,/ }).click();
+  await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue("My week was a mess.");
+  await page.getByRole("button", { name: "Shot", exact: true }).click();
+  await page.getByRole("switch", { name: "Hear the voice-over" }).click();
+  await page.getByRole("button", { name: "Words", exact: true }).click();
+  await expect(said).toBeVisible();
+});
+
+test("when the AI fails nothing is lost and there is a way on", async ({ page }) => {
+  const fail = new Set(["questions", "script", "plan"]);
+  await standIn(page, fail);
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your idea" }).fill("mornings");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("No questions today.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Your idea" })).toHaveValue("mornings");
+  fail.delete("questions");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Write a draft" }).click();
+  await expect(page.getByText("No script today.")).toBeVisible();
+  fail.delete("script");
+  await page.getByRole("button", { name: "Write a draft" }).click();
+  await expect(page.getByRole("textbox", { name: "Line 4", exact: true })).toHaveValue(LINES[3].line);
+
+  fail.add("script");
+  await page.getByRole("button", { name: "Make it shorter" }).click();
+  await expect(page.getByText("No script today.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Ask for a change" })).toHaveValue("Make it shorter");
+  await page.getByRole("button", { name: "Approve script" }).click();
+  await expect(page.getByText("No plan today.")).toBeVisible();
+  await page.getByRole("button", { name: "Film without a plan" }).click();
+  await page.getByRole("dialog", { name: "Script done" }).getByRole("button", { name: "Film it" }).click();
+  await expect(page.getByRole("button", { name: "Record" })).toBeVisible();
+});
+
+test("a script somebody wrote is planned without a word being changed", async ({ page }) => {
+  const asked = await standIn(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Write it myself" }).click();
+  await page.getByRole("textbox", { name: "Line 1", exact: true }).fill("My own first line.");
+  await page.getByRole("textbox", { name: "Line 2", exact: true }).fill("My own second line.");
+  await approve(page);
+  expect(asked).toHaveLength(1);
+  expect(asked[0].script).toEqual(["My own first line.", "My own second line."]);
+  await expect(page.getByText("My own first line.").first()).toBeVisible();
+
+  // One changed line needs approving again; the other keeps its footage.
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /^Write/ }).click();
+  await expect(page.getByRole("button", { name: "Film it", exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "Line 2", exact: true }).fill("A better second line.");
+  await page.getByRole("button", { name: "Approve script" }).click();
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible();
+});
+
 test("an answer that comes too late does not undo what the person did", async ({ page }) => {
   const pictures = gate("picture");
   const asked = await standIn(page, new Set(), pictures.wait);
-  await page.goto("/");
-  await page.getByRole("textbox", { name: "Your idea" }).fill("mornings");
-  await page.getByRole("button", { name: "Make my reel" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Watch it" }).click({ timeout: 60_000 });
-  await page.getByRole("button", { name: /^Shot 2,/ }).click();
+  await draft(page);
+  await approve(page);
+  await fillAll(page);
+  await toCut(page);
+  await page.getByRole("button", { name: /^Shot 3,/ }).click();
   await page.getByRole("button", { name: "Shot", exact: true }).click();
+  const before = asked.filter((a) => a.task === "picture").length;
   pictures.close();
   await page.getByRole("button", { name: "Try another picture" }).click();
-  await expect.poll(() => asked.filter((a) => a.task === "picture").length).toBe(3);
+  await expect.poll(() => asked.filter((a) => a.task === "picture").length).toBe(before + 1);
   await page.getByRole("button", { name: "Remove the picture" }).click();
   pictures.open();
   await expect(page.getByText("Making a picture…")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remove the picture" })).toHaveCount(0);
 });
 
-test("a reel changed in another tab while it is made keeps every voice", async ({ page, context }) => {
+test("a reel changed in another tab while it is filled keeps every voice", async ({ page, context }) => {
   const voices = gate("voice");
   voices.close();
   const asked = await standIn(page, new Set(), voices.wait);
-  await page.goto("/");
-  await page.getByRole("textbox", { name: "Your idea" }).fill("mornings");
-  await page.getByRole("button", { name: "Make my reel" }).click();
+  await draft(page);
+  await approve(page);
+  await fillAll(page);
   await expect.poll(() => asked.filter((a) => a.task === "voice").length).toBe(3);
   await page.waitForTimeout(1500);
 
   const other = await context.newPage();
   await other.goto("/");
+  await other.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /^Write/ }).click();
   await other.getByRole("textbox", { name: "Line 1", exact: true }).fill("Changed over here.");
   await expect(other.getByText("Saved on this device")).toBeAttached();
   await other.waitForTimeout(1000);
   await other.close();
 
   voices.open();
-  await page.getByRole("dialog").getByRole("button", { name: "Watch it" }).click({ timeout: 60_000 });
+  await toCut(page);
   await expect(page.getByText("Saved on this device")).toBeAttached();
   await page.reload();
-  await expect(page.getByRole("button", { name: /^Shot \d,/ })).toHaveCount(7);
-  await expect(page.getByText(/no voice yet|out of date|missing/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Shot \d,/ })).toHaveCount(4);
+  await expect(page.getByText(/no voice|out of date|missing/)).toHaveCount(0);
   const reels = await page.evaluate(
     () =>
       new Promise<number>((resolve) => {
@@ -263,4 +396,79 @@ test("a reel changed in another tab while it is made keeps every voice", async (
       }),
   );
   expect(reels).toBe(2);
+});
+
+test("a copied voice reads the unsaid lines, and can be deleted", async ({ page }) => {
+  test.slow();
+  const asked = await standIn(page, new Set(), undefined, true);
+  const calls: string[] = [];
+  await page.route("**/api/voice", (route) => {
+    const method = route.request().method();
+    calls.push(method);
+    const result =
+      method === "GET"
+        ? { words: "river copper window lemon garden", until: Date.now() + 60_000, sig: "s" }
+        : method === "POST"
+          ? { id: "abc", sig: "signed" }
+          : { deleted: true };
+    return route.fulfill({ json: { result } });
+  });
+  await draft(page);
+  await approve(page);
+  const read = async () => {
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("button", { name: "Read the unsaid lines for me" }).click();
+  };
+  await read();
+  await page.getByRole("button", { name: /^Copy my voice/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Copy my voice" });
+  await expect(sheet.getByText("This is my own voice")).toBeVisible();
+  await expect(sheet.getByText("river, copper, window, lemon, garden")).toBeVisible();
+  await sheet.getByRole("button", { name: "Record" }).click();
+  await page.waitForTimeout(21_000);
+  await sheet.getByRole("button", { name: "Stop recording" }).click();
+  await sheet.getByRole("button", { name: "Copy it" }).click();
+  await expect(page.getByRole("button", { name: /^Shot 3, ready/ })).toBeVisible({ timeout: 30_000 });
+  expect(asked.at(-1)).toMatchObject({ task: "speak", id: "abc", sig: "signed", line: LINES[2].line });
+  // Camera shots stay the person's own.
+  await expect(page.getByRole("button", { name: /^Shot 1, empty/ })).toBeVisible();
+  expect(calls).toEqual(["GET", "POST"]);
+});
+
+test("a change in the chat never drops a take unasked, and a new number loses its old source", async ({ page }) => {
+  await standIn(page);
+  await draft(page);
+  await approve(page);
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("navigation").getByRole("button", { name: /Write/ }).click();
+  const first = page.getByRole("textbox", { name: "Line 1", exact: true });
+  const ask = page.getByRole("textbox", { name: "Ask for a change" });
+  const answerWith = async (yes: boolean) => {
+    const message = page.waitForEvent("dialog").then(async (d) => {
+      await (yes ? d.accept() : d.dismiss());
+      return d.message();
+    });
+    await ask.fill("open on the problem");
+    await page.getByRole("button", { name: "Send" }).click();
+    expect(await message).toContain("already recorded");
+  };
+  await answerWith(false);
+  await expect(page.getByText("Your takes are safe.")).toBeVisible();
+  await expect(first).toHaveValue(LINES[0].line);
+  await answerWith(true);
+  await expect(first).toHaveValue("My week used to vanish by Tuesday.");
+
+  await expect(page.getByRole("link", { name: /How long tasks take/ })).toBeVisible();
+  await page.getByRole("textbox", { name: "Line 3", exact: true }).fill("People guess task times wrong by 90 percent.");
+  await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(0);
+});
+
+test("a blank page leads back to the idea", async ({ page }) => {
+  await standIn(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "I have a video" }).click();
+  await page.getByRole("navigation").getByRole("button", { name: /Write/ }).click();
+  await page.getByRole("button", { name: "Start from an idea" }).click();
+  await expect(page.getByRole("textbox", { name: "Your idea" })).toBeVisible();
 });

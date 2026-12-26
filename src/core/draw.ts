@@ -171,21 +171,56 @@ function prepare(segment: Segment): Prepared {
 const isBright = ({ kind, shot, index }: Segment, picture: Picture | null) =>
   kind === "scene" && !picture && (shot.graphic?.kind ?? "words") === "words" && index % 2 === 0;
 
+const isShown = ({ kind, shot }: Segment, picture: Picture | null) =>
+  kind === "scene" && !!picture && shot.framing === "fit";
+
 /** Scenes leave the lower part to the captions, except when the lettering is the caption. */
 const WHOLE: Box = { x: 90, y: 330, w: 900, h: 1160 };
 const UPPER: Box = { x: 90, y: 290, w: 900, h: 860 };
 const OVERLAY: Box = { x: 90, y: 60, w: 900, h: 520 };
+/** Somebody's own picture, whole, above the captions; and the same with a graphic over it. */
+const SHOWN: Box = { x: 90, y: 150, w: 900, h: 1240 };
+const SHOWN_BELOW: Box = { x: 90, y: 620, w: 900, h: 760 };
+const HEADING: Box = { x: 90, y: 190, w: 900, h: 370 };
+const SHOWN_CAPTIONS = 0.79;
+
+/** A picture that must be seen whole, like a screenshot: a card that lands and slowly grows. */
+function drawShown(ctx: Ctx, picture: Picture, box: Box, t: number, seconds: number, first: boolean) {
+  const landed = first ? 1 : settle(t, 0, 0.5);
+  const scale = Math.min(box.w / picture.width, box.h / picture.height) * (0.95 + 0.05 * (t / seconds));
+  const w = picture.width * scale;
+  const h = picture.height * scale;
+  const x = box.x + (box.w - w) / 2;
+  const y = box.y + (box.h - h) / 2 + 140 * (1 - landed);
+  ctx.save();
+  ctx.globalAlpha = landed;
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 70;
+  ctx.shadowOffsetY = 26;
+  ctx.fillStyle = INK;
+  pill(ctx, x, y, w, h, 44);
+  ctx.shadowColor = "transparent";
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, Math.min(44, w / 2, h / 2));
+  ctx.clip();
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(picture.image, x, y, w, h);
+  ctx.restore();
+}
 
 function drawScene(ctx: Ctx, segment: Segment, t: number, picture: Picture | null, style: Style, whole: boolean) {
-  const { shot, index, words, frames } = segment;
+  const { shot, index, frames } = segment;
   const seconds = frames / FPS;
+  const from = segment.sound?.start ?? 0;
+  const words = from ? segment.words.map((w) => ({ ...w, start: w.start - from, end: w.end - from })) : segment.words;
+  const shown = isShown(segment, picture) ? picture : null;
   const graphic: Graphic | null =
     shot.graphic ?? (picture ? null : { kind: "words", title: shot.line, items: [], prefix: "", suffix: "" });
   let colours = onDark(style.accent);
-  if (picture) {
+  if (picture && !shown) {
     // A slow push in or out keeps a still picture alive.
     const along = t / seconds;
-    drawPicture(ctx, picture, "fill", 0.5, 1.05 + 0.13 * (index % 2 ? 1 - along : along));
+    drawPicture(ctx, picture, "fill", shot.focus, 1.05 + 0.13 * (index % 2 ? 1 - along : along));
     ctx.fillStyle = `rgba(12,14,15,${graphic ? 0.5 : 0.1})`;
     ctx.fillRect(0, 0, FRAME_W, FRAME_H);
   } else {
@@ -201,9 +236,10 @@ function drawScene(ctx: Ctx, segment: Segment, t: number, picture: Picture | nul
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, FRAME_W, FRAME_H);
   }
+  if (shown) drawShown(ctx, shown, graphic ? SHOWN_BELOW : SHOWN, t, seconds, index === 0);
   if (graphic) {
     // The very first frame is what makes someone stop, so it already has its words.
-    drawGraphic({ ctx, graphic, ready: index === 0, t, seconds, words, emphasis: shot.emphasis ?? [], box: whole ? WHOLE : UPPER, colours });
+    drawGraphic({ ctx, graphic, ready: index === 0, t, seconds, words, emphasis: shot.emphasis ?? [], box: shown ? HEADING : whole ? WHOLE : UPPER, colours });
   }
 }
 
@@ -293,7 +329,8 @@ export function drawFrame(
   if (style.captionsOn && !spelledOut) {
     const time = (segment.sound?.start ?? 0) + t;
     const page = pages.find((p) => time >= p.start && time < p.end);
-    if (page) drawCaptions(ctx, page, time, style, stressed, isBright(segment, picture));
+    const place = isShown(segment, picture) ? { ...style, captionY: Math.max(style.captionY, SHOWN_CAPTIONS) } : style;
+    if (page) drawCaptions(ctx, page, time, place, stressed, isBright(segment, picture));
   }
   drawTransition(ctx, segment, t, style.accent);
 }

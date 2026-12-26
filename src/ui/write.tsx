@@ -2,11 +2,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
-import { countWords, hasScene, isFilmed, newShot, speakingSeconds, splitIntoLines } from "@/core/project";
-import { MAX_REEL_SECONDS, type Shot } from "@/core/types";
+import { countWords, figures, isApproved, newShot, speakingSeconds, splitIntoLines, withoutLost } from "@/core/project";
+import { MAX_REEL_SECONDS, type Shot, type Source } from "@/core/types";
 import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
-import { Idea, MakingReel } from "./idea";
+import { Idea, Questions, Working } from "./idea";
 import {
   ActionBar,
   Button,
@@ -41,43 +41,202 @@ function Grow(props: ComponentProps<"textarea">) {
   return <textarea ref={ref} rows={1} {...props} />;
 }
 
+/** Idea, then questions, then a script that is worked on until the person approves it. */
 export function WriteStep() {
-  const { project, ai, update, peek, setStep } = useStudio();
-  const { reveal } = useRewards();
+  const { project, ai, update, peek } = useStudio();
+  const { advance } = useRewards();
   const maker = useMaker();
   const [byHand, setByHand] = useState(false);
   const [error, setError] = useState("");
   const errorText = useErrorText();
-  async function make() {
+  const { brief, shots } = project;
+
+  async function run(work: () => Promise<boolean>): Promise<boolean> {
     setError("");
     try {
-      if (await maker.make()) reveal();
+      return await work();
     } catch (e) {
-      const { shots } = peek();
-      // The script and edit made it; Cut says what is missing and offers to finish it.
-      if (shots.length && shots.every(isFilmed) && shots.some(hasScene)) setStep("cut");
-      else setError(errorText(e));
+      setError(errorText(e));
+      return false;
     }
   }
-  if (maker.making) return <MakingReel making={maker.making} stop={maker.stop} />;
-  if (ai && !byHand && !project.shots.length) {
+  async function next() {
+    if (brief && brief.about === project.idea.trim() && brief.questions.length + brief.assets.length) {
+      return update({ brief: { ...brief, at: 0 } });
+    }
+    // Nothing to ask is fine too: then it goes straight to writing.
+    if (!(await run(maker.question))) return;
+    const asked = peek().brief;
+    if (asked && !asked.questions.length && !asked.assets.length) await run(() => maker.script());
+  }
+  async function approve() {
+    update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
+    if (await run(maker.plan)) advance("shoot");
+  }
+
+  const { making } = maker;
+  // While a script is being changed it stays on screen, with the conversation.
+  if (making && !(making.stage === "writing" && shots.length)) return <Working making={making} stop={maker.stop} />;
+  if (ai && !byHand && !shots.length) {
+    if (brief && brief.questions.length + brief.assets.length > 0 && brief.at >= 0) {
+      return (
+        <Questions
+          brief={brief}
+          error={error}
+          onDone={() => void run(() => maker.script())}
+          onBack={() => update((p) => ({ brief: { ...(p.brief ?? brief), at: -1 } }))}
+        />
+      );
+    }
     return (
       <Idea
         error={error}
-        onMake={() => void make()}
+        onNext={() => void next()}
         onWrite={() => setByHand(true)}
         onVideo={() => update({ shots: [newShot()], step: "shoot" })}
       />
     );
   }
-  return <Lines makeError={error} onMake={() => void make()} />;
+  return (
+    <Lines
+      problem={error}
+      revising={!!making}
+      onAsk={(ask) => run(() => maker.script(ask))}
+      onStop={maker.stop}
+      onApprove={() => void approve()}
+      onIdea={() => {
+        setByHand(false);
+        update({ shots: [] });
+      }}
+      onFilm={() => {
+        update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
+        advance("shoot");
+      }}
+    />
+  );
+}
+
+const IDEAS = ["Make the first line stronger", "Make it shorter", "Add a fact with a source", "Sound more like me"];
+
+/** Asking for changes, next to the script they change. */
+function Chat({ revising, onAsk, onStop }: { revising: boolean; onAsk: (ask: string) => Promise<boolean>; onStop: () => void }) {
+  const { project } = useStudio();
+  const chat = project.brief?.chat ?? [];
+  const [ask, setAsk] = useState("");
+  const [all, showAll] = useState(false);
+  const [sent, setSent] = useState("");
+  const shown = all ? chat : chat.slice(-2);
+  async function send(text: string) {
+    const wish = text.trim();
+    if (wish.length < 2 || revising) return;
+    setAsk("");
+    setSent(wish);
+    // What was asked comes back into the field if it did not work.
+    if (!(await onAsk(wish))) setAsk((now) => now || wish);
+    setSent("");
+  }
+  const bubble = (from: "you" | "app") =>
+    `max-w-[85%] rounded-3xl px-4 py-2.5 wrap-anywhere ${from === "you" ? "self-end bg-ink text-white" : "self-start bg-mist"}`;
+  return (
+    <section aria-label="Improve the script" className="mt-6">
+      {chat.length > 2 && !all && (
+        <Button variant="quiet" className="mb-1 -ml-5 text-sm" onClick={() => showAll(true)}>
+          Earlier messages
+        </Button>
+      )}
+      <div aria-live="polite" className="flex flex-col gap-2">
+        {shown.map((m, i) => (
+          <p key={chat.length - shown.length + i} className={bubble(m.from)}>
+            <span className="sr-only">{m.from === "you" ? "You: " : "ReelStudio: "}</span>
+            {m.text}
+          </p>
+        ))}
+        {revising && (
+          <>
+            {sent && <p className={bubble("you")}>{sent}</p>}
+            <p className={`flex items-center gap-3 ${bubble("app")}`}>
+              <span className="spinner" />
+              Working on it…
+              <button type="button" className="min-h-11 px-2 font-semibold" onClick={onStop}>
+                Stop
+              </button>
+            </p>
+          </>
+        )}
+      </div>
+      {chat.length < 3 && !revising && (
+        <div role="group" aria-label="Suggestions" className="-mx-6 mt-3 flex gap-2 overflow-x-auto px-6 [scrollbar-width:none]">
+          {IDEAS.map((t) => (
+            <button key={t} type="button" className="chip shrink-0" onClick={() => void send(t)}>
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+      <form
+        className="mt-3 flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(ask);
+        }}
+      >
+        <input
+          aria-label="Ask for a change"
+          placeholder="Ask for a change"
+          maxLength={1000}
+          value={ask}
+          onChange={(e) => setAsk(e.target.value)}
+          className="field"
+        />
+        <IconButton label="Send" type="submit" variant="secondary" disabled={revising || ask.trim().length < 2}>
+          <Icon name="up" />
+        </IconButton>
+      </form>
+    </section>
+  );
+}
+
+/** Where a line's facts come from. */
+function Sources({ sources }: { sources: readonly Source[] }) {
+  return (
+    <p className="-mt-2 flex flex-wrap items-center gap-x-3 pb-1 text-sm text-soft">
+      Source:
+      {sources.map((s) => (
+        <a
+          key={s.url}
+          href={s.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-11 max-w-60 items-center underline underline-offset-4"
+        >
+          <span className="truncate">{s.title}</span>
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      ))}
+    </p>
+  );
 }
 
 /** The script, one line per shot. */
-function Lines({ makeError, onMake }: { makeError: string; onMake: () => void }) {
-  const { project, ai, update, removeClip } = useStudio();
+function Lines({
+  problem,
+  revising,
+  onAsk,
+  onStop,
+  onApprove,
+  onFilm,
+  onIdea,
+}: {
+  problem: string;
+  revising: boolean;
+  onAsk: (ask: string) => Promise<boolean>;
+  onStop: () => void;
+  onApprove: () => void;
+  onFilm: () => void;
+  onIdea: () => void;
+}) {
+  const { project, ai, clips, update, removeClip } = useStudio();
   const { tone } = project;
-  const { advance } = useRewards();
   const [initial] = useState(() => prompts.map(() => newShot()));
   const shots = project.shots.length ? project.shots : initial;
   const [selected, select] = useState("");
@@ -88,8 +247,9 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
   const active = shots[current];
   const [error, setError] = useState("");
   const errorText = useErrorText();
-  const [busy, setBusy] = useState(false);
-  const [undos, setUndos] = useState<Record<string, { line: string; result: string }>>({});
+  const [rewriting, setBusy] = useState(false);
+  const busy = rewriting || revising;
+  const [undos, setUndos] = useState<Record<string, Required<Pick<Shot, "line" | "sources">> & { result: string }>>({});
   const [menu, setMenu] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -115,7 +275,14 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
     update({ shots: next });
   }
   function edit(index: number, patch: Partial<Shot>) {
-    replace(shots.map((s, i) => (i === index ? { ...s, ...patch } : s)));
+    replace(
+      shots.map((s, i) => {
+        if (i !== index) return s;
+        // A source backs what the line said, not a new number, nor whatever is written after emptying it.
+        const stale = patch.line !== undefined && (!patch.line.trim() || figures(patch.line) !== figures(s.line));
+        return { ...s, ...(stale ? { sources: [] } : {}), ...patch };
+      }),
+    );
   }
   function remove(i: number) {
     if (shots[i].clipId && !window.confirm("Delete this line and its clip?")) return;
@@ -159,12 +326,15 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
     replace(next, next[0]);
   }
   const written = shots.filter((s) => s.line.trim());
-  /** Lines the app could still turn into scenes. */
-  const bare = ai && written.some((s) => !hasScene(s) && !s.clipId);
-  const made = !bare && written.length > 0 && written.every(isFilmed) && written.some(hasScene);
-  function leave(to: "shoot" | "cut") {
-    update({ shots: shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
-    advance(to);
+  const approved = isApproved(shots);
+  /** The script before the last change that was asked for, and the lines that change touched. */
+  const [before, setBefore] = useState<Shot[] | null>(null);
+  const changed = (s: Shot) => !!before && !before.some((b) => b.line === s.line);
+  async function change(ask: string) {
+    const was = shots;
+    const done = await onAsk(ask);
+    if (done) setBefore(was);
+    return done;
   }
   function upload() {
     update({ shots: [newShot()], step: "shoot" });
@@ -185,7 +355,7 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
         .slice(0, 20);
       const { line } = await askAi({ task: "rewrite", how, line: active.line, tone, script }, controller.signal);
       if (controller.signal.aborted) return;
-      setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, result: line } }));
+      setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, sources: active.sources ?? [], result: line } }));
       edit(current, { line });
       setMenu(false);
     } catch (e) {
@@ -200,7 +370,7 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
   };
   return (
     <div className="page">
-      <StepHead title="Write it" aside={total > 0 && `${Math.round(total)}s`} />
+      <StepHead title={project.brief?.chat.length ? "Your script" : "Write it"} aside={total > 0 && `${Math.round(total)}s`} />
       <ol className="grid">
         {shots.map((s, i) => {
           const chosen = active.id === s.id;
@@ -208,7 +378,7 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
           return (
             <li
               key={s.id}
-              className="border-b border-rule"
+              className={`border-b border-rule transition-colors ${changed(s) ? "-mx-3 rounded-2xl bg-butter px-3" : ""}`}
               onFocus={() => {
                 if (!chosen) select(s.id);
               }}
@@ -221,7 +391,9 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
                   className="min-h-16 min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-4 text-lg leading-8 outline-none! placeholder:text-soft"
                   placeholder={prompts[i] ?? "Your next line"}
                   value={s.line}
-                  onChange={(e) => edit(i, { line: e.target.value })}
+                  onChange={(e) => {
+                    edit(i, { line: e.target.value });
+                  }}
                   onPaste={(e) => {
                     const text = e.clipboardData.getData("text");
                     if (busy || !/[\r\n]/.test(text)) return;
@@ -264,12 +436,13 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
                   <span className="w-8 shrink-0" />
                 )}
               </div>
+              {!!s.sources?.length && <Sources sources={s.sources} />}
               {undo && s.line === undo.result && (
                 <Button
                   variant="quiet"
                   className="mb-2 -ml-5"
                   onClick={() => {
-                    edit(i, { line: undo.line });
+                    edit(i, { line: undo.line, sources: undo.sources });
                     setUndos((previous) => {
                       const next = { ...previous };
                       delete next[s.id];
@@ -298,9 +471,17 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
             Add line
           </Button>
         ) : (
-          <Button variant="quiet" onClick={upload}>
-            <Icon name="upload" />I have a video
-          </Button>
+          <>
+            {ai && (
+              <Button variant="quiet" onClick={onIdea}>
+                <Icon name="spark" />
+                Start from an idea
+              </Button>
+            )}
+            <Button variant="quiet" onClick={upload}>
+              <Icon name="upload" />I have a video
+            </Button>
+          </>
         )}
         {longLine && (
           <Button variant="quiet" disabled={busy} onClick={splitScript}>
@@ -309,26 +490,43 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
         )}
       </div>
       {total > MAX_REEL_SECONDS && <Notice tone="error">Too long for a reel. Lose a few lines.</Notice>}
-      {makeError && <Notice tone="error">{makeError}</Notice>}
-      <ActionBar>
-        <Button
-          variant={bare || made ? "secondary" : "primary"}
-          size="lg"
-          disabled={!started || busy}
-          onClick={() => leave("shoot")}
+      {problem && (
+        <Notice
+          tone="error"
+          action={
+            written.length > 0 && !approved ? (
+              <Button className="text-sm" onClick={onFilm}>
+                Film without a plan
+              </Button>
+            ) : undefined
+          }
         >
-          Film it
+          {problem}
+        </Notice>
+      )}
+      {before && !busy && (
+        <Button
+          variant="quiet"
+          className="mt-2 -ml-5 self-start"
+          onClick={() => {
+            // Footage of a line that was dropped may be gone from this device by now.
+            replace(before.map((s) => withoutLost(s, clips)));
+            setBefore(null);
+          }}
+        >
+          Undo the last change
         </Button>
-        {made ? (
-          <Button variant="primary" size="lg" disabled={busy} onClick={() => leave("cut")}>
-            Watch it
+      )}
+      {ai && written.length > 0 && <Chat revising={revising} onAsk={change} onStop={onStop} />}
+      <ActionBar>
+        {ai && written.length > 0 && !approved ? (
+          <Button variant="primary" size="lg" disabled={busy} onClick={onApprove}>
+            Approve script
           </Button>
         ) : (
-          bare && (
-            <Button variant="primary" size="lg" disabled={busy} onClick={onMake}>
-              Make it for me
-            </Button>
-          )
+          <Button variant="primary" size="lg" disabled={!started || busy} onClick={onFilm}>
+            Film it
+          </Button>
         )}
       </ActionBar>
       <Dialog
@@ -358,7 +556,7 @@ function Lines({ makeError, onMake }: { makeError: string; onMake: () => void })
             ))}
           </div>
         )}
-        {busy && (
+        {rewriting && (
           <p role="status" className="mt-3 text-sm text-soft">
             Rewriting line…
           </p>

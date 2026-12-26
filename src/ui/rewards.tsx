@@ -26,8 +26,6 @@ interface Win {
   step: Step;
   to: Step | null;
   headline: string;
-  /** What the button says, when it is not simply the next step. */
-  action?: string;
   detail: string;
   wins: Step[];
   stats: Stat[];
@@ -97,7 +95,7 @@ function WinScreen({ win, next, close }: { win: Win; next: () => void; close: ()
     play("win");
     return () => el?.close();
   }, []);
-  const label = win.action ?? (win.to
+  const label = (win.to
     ? { write: "Keep going", shoot: "Film it", cut: "Cut it", finish: "Finish it" }[win.to]
     : "Watch it");
   const ring = "size-[min(17rem,36dvh)]";
@@ -155,8 +153,6 @@ interface Rewards {
   cheer: (text: string) => void;
   /** Move on. If that completes a step for the first time on this reel, its arc closes first. */
   advance: (to: Step) => void;
-  /** The app wrote and filled the whole reel: two arcs close at once. */
-  reveal: () => void;
   /** The file exists: the ring closes, and there is one more reel to your name. */
   premiere: (blob: Blob, watch: () => void) => void;
 }
@@ -194,11 +190,15 @@ function statsFor(step: Step, project: Project, shots: number, seconds: number):
   const length = { value: Math.round(seconds), unit: "s", label: "long" };
   if (step === "write") {
     const lines = project.shots.map((s) => s.line).filter((l) => l.trim());
-    return [
+    const base = [
       { value: lines.length, label: lines.length === 1 ? "line" : "lines" },
       { value: lines.reduce((n, l) => n + countWords(l), 0), label: "words" },
       { value: Math.round(lines.reduce((n, l) => n + speakingSeconds(l), 0)), unit: "s", label: "to say" },
     ];
+    // A planned script says what there is to do next.
+    const film = project.shots.filter((s) => s.role === "camera").length;
+    if (film) return [{ value: film, label: "to film" }, { value: project.shots.length - film, label: "to show" }, base[2]];
+    return base;
   }
   return [{ value: shots, label: shots === 1 ? "shot" : "shots" }, length];
 }
@@ -230,7 +230,7 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const award = useCallback(
-    (step: Step, to: Step | null, reel: Win["reel"] = null, words: Partial<Win> = {}) => {
+    (step: Step, to: Step | null, reel: Win["reel"] = null) => {
       const project = peek();
       // A finished file means every step behind it is settled, whichever way it got there.
       const wins = STEPS.filter((s) => step === "finish" || s === step || project.wins?.includes(s));
@@ -247,7 +247,7 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
       }
       update({ wins });
       setToast(null);
-      setWin({ step, to, wins, stats, detail, reel, headline: HEADLINES[step], ...words });
+      setWin({ step, to, wins, stats, detail, reel, headline: HEADLINES[step] });
     },
     [peek, peekTimeline, update],
   );
@@ -261,16 +261,12 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
         if (complete(step, project) && !wins?.includes(step) && STEPS.indexOf(to) > STEPS.indexOf(step)) award(step, to);
         else setStep(to);
       },
-      reveal: () => {
-        update((p) => ({ wins: [...(p.wins ?? []).filter((s) => s !== "write"), "write"] }));
-        award("shoot", "cut", null, { headline: "First cut ready", action: "Watch it" });
-      },
       premiere: (blob, watch) => {
         if (peek().wins?.includes("finish")) cheer("New version ready");
         else award("finish", null, { blob, watch });
       },
     }),
-    [cheer, award, peek, setStep, update],
+    [cheer, award, peek, setStep],
   );
 
   return (

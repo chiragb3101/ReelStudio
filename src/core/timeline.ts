@@ -16,7 +16,7 @@ export interface Segment {
   sourceEnd: number;
   /** The file this segment is heard from, and where in it. Null is silence. */
   sound: { clipId: string; start: number } | null;
-  /** Words as spoken, in seconds from the start of `sound`. */
+  /** Words as spoken, in seconds into the file of `sound`. */
   words: Word[];
   /** How the next shot arrives, since that starts at the end of this one. */
   leaves: Transition;
@@ -41,10 +41,11 @@ type Media = ReadonlyMap<string, Pick<Clip, "duration">>;
 function measure(shot: Shot, clips: Media): Pick<Segment, "kind" | "frames" | "sourceStart" | "sourceEnd" | "sound" | "words"> | null {
   const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
   const spoken = shot.voice ? clips.get(shot.voice.clipId) : undefined;
-  const voice = shot.voice && spoken ? { ...shot.voice, seconds: spoken.duration } : null;
+  const from = shot.voice?.start ?? 0;
+  const voice = shot.voice && spoken ? { ...shot.voice, seconds: (shot.voice.end ?? spoken.duration) - from } : null;
   const voiced = voice && {
     frames: Math.ceil((voice.seconds + BREATH) * FPS),
-    sound: { clipId: voice.clipId, start: 0 },
+    sound: { clipId: voice.clipId, start: from },
     words: voice.words,
   };
   if (shot.clipId && clip) {

@@ -41,12 +41,31 @@ export type Transition = (typeof TRANSITIONS)[number];
 export const VOICES = ["sarah", "george", "jessica", "brian"] as const;
 export type VoiceName = (typeof VOICES)[number];
 
+/** `mine` is the copy ElevenLabs made of the person's own voice. */
+export type MadeVoice = VoiceName | "mine";
+
 export interface Voice {
   clipId: string;
   words: Word[];
   /** What was read out, and by whom. The line may have changed since. */
   line: string;
-  by: VoiceName;
+  /** `me`: recorded by the person, so nothing the app makes may replace it unasked. */
+  by: MadeVoice | "me";
+  /** Seconds into the file, when there is silence around the voice. */
+  start?: number;
+  end?: number;
+}
+
+/** Who fills a shot: the person on camera, something of theirs on screen, or a motion graphic. */
+export const ROLES = ["camera", "asset", "graphic"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const ANGLES = ["close", "waist", "full", "side", "shoulder", "above", "detail", "walk"] as const;
+export type Angle = (typeof ANGLES)[number];
+
+export interface Source {
+  title: string;
+  url: string;
 }
 
 export interface Shot {
@@ -80,6 +99,47 @@ export interface Shot {
   transition?: Transition;
   /** Over a clip: hear the made voice instead of the clip's own sound. */
   voiceOver?: boolean;
+  /** Set when the script is approved. Older reels, and scripts filmed without a plan, have none. */
+  role?: Role;
+  angle?: Angle;
+  /** Which of `Brief.assets` this shot shows. */
+  asset?: string;
+  /** The line as it was when this shot was planned. A changed line needs approving again. */
+  planned?: string;
+  /** Where facts came from that the person did not give. */
+  sources?: Source[];
+}
+
+export interface Question {
+  text: string;
+  options: string[];
+  answer: string;
+}
+
+/** Something of the person's own to show, such as a screenshot of their app. */
+export interface Asset {
+  id: string;
+  name: string;
+  why: string;
+  clipId: string | null;
+  /** A video with speech in it is heard as it is; anything else gets the person's voice over it. */
+  speaks?: boolean;
+}
+
+export interface Message {
+  from: "you" | "app";
+  text: string;
+}
+
+/** What the person told us before and while writing. */
+export interface Brief {
+  /** The idea these questions were about. */
+  about: string;
+  questions: Question[];
+  assets: Asset[];
+  /** How many of the questions and requests they have been through. */
+  at: number;
+  chat: Message[];
 }
 
 export const CAPTION_LOOKS = ["marker", "block", "plain"] as const;
@@ -121,15 +181,16 @@ export interface Project {
   cover: Cover;
   /** Null until the person writes some; the script stands in. */
   postText: string | null;
-  /** Who reads the script. */
-  voice?: VoiceName;
+  /** Who reads what the person does not say themselves. */
+  voice?: MadeVoice;
+  brief?: Brief;
   /** Steps completed at least once; each earned its sticker. Missing on older reels. */
   wins?: Step[];
   /** Shots played back in Cut, by id. */
   checked?: string[];
 }
 
-/** Stored media: footage, or a voice or picture the app made. */
+/** Stored media: footage, a voice or a picture. */
 export interface Clip {
   id: string;
   kind?: "video" | "voice" | "picture";

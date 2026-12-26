@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LANGUAGES, type ListenProgress } from "@/core/listen";
-import { hasScene, isFilmed, newShot } from "@/core/project";
-import type { Clip, Shot } from "@/core/types";
+import { ANGLE_INFO } from "@/core/angles";
+import { hasScene, isFilmed, needsVoice, newShot, ownTakes, plainWords, voiceOf } from "@/core/project";
+import type { Clip, MadeVoice, Role, Shot } from "@/core/types";
+import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
+import { AngleGuide } from "./angle";
+import { mediaAccept, Working } from "./idea";
 import {
   ActionBar,
   Button,
@@ -16,10 +20,12 @@ import {
   Row,
   StepHead,
   useErrorText,
+  type IconName,
 } from "./kit";
 import { Camera } from "./camera";
 import { useRewards } from "./rewards";
 import { SceneThumb } from "./scene";
+import { PickVoice, SayIt } from "./voice";
 
 const accept = "video/*,.mov,.mp4,.webm,.m4v";
 
@@ -147,13 +153,55 @@ function OneTake({ close }: { close: () => void }) {
   );
 }
 
+const facesAway = (s: Shot) => s.role === "camera" && !!s.angle && !!ANGLE_INFO[s.angle].rear;
+const ROLE_ICON: Record<Role, IconName> = { camera: "camera", asset: "picture", graphic: "spark" };
+
+/** What to do for one planned shot, and how to frame it. */
+function Brief({ shot }: { shot: Shot }) {
+  const { project } = useStudio();
+  const angle = shot.role === "camera" && shot.angle;
+  const asset = shot.role === "asset" ? project.brief?.assets.find((a) => a.id === shot.asset) : undefined;
+  return (
+    <div className="my-auto grid gap-5 pt-6">
+      {angle ? (
+        <div className="flex items-center gap-4">
+          <span className="grid h-32 w-18 shrink-0 place-items-center overflow-hidden rounded-xl border-2 border-ink bg-white">
+            <AngleGuide angle={angle} className="size-full" />
+          </span>
+          <p className="min-w-0 text-sm text-umber">
+            <span className="block text-lg font-semibold text-ink">{ANGLE_INFO[angle].name}</span>
+            {ANGLE_INFO[angle].how}
+          </p>
+        </div>
+      ) : (
+        shot.role === "asset" && (
+          <p className="flex items-center gap-3 pr-8 text-lg font-semibold">
+            <Icon name="picture" size={26} className="shrink-0" />
+            {asset?.name ?? "Something to show"}
+          </p>
+        )
+      )}
+      <p className="font-display text-[28px] leading-9 font-bold wrap-anywhere">{shot.line || "Add your video"}</p>
+      {shot.direction && shot.direction !== asset?.name && <p className="-mt-2 text-sm text-umber">{shot.direction}</p>}
+    </div>
+  );
+}
+
 export function ShootStep() {
-  const { project, clips, update, updateShot, attachClip, removeClip, peek, timeline, importing, focusShot, setFocusShot } =
-    useStudio();
+  const {
+    project, ai, copiesVoices, clips, update, updateShot, attachClip, attachAsset, removeClip, peek, timeline, importing,
+    focusShot, setFocusShot,
+  } = useStudio();
+  const maker = useMaker();
+  const [makeError, setMakeError] = useState("");
+  const [saying, setSaying] = useState(false);
+  /** What a voice is being picked for: lines that have a picture, or every empty shot. */
+  const [picking, setPicking] = useState<"read" | "fill" | null>(null);
+  const assetInput = useRef<HTMLInputElement>(null);
   const { cheer, advance: moveOn } = useRewards();
   const list = project.shots;
   const [activeId, select] = useState(
-    () => list.find((s) => s.id === focusShot)?.id ?? list.find((s) => !s.line && !s.clipId)?.id ?? list.find((s) => !s.clipId && !s.card)?.id,
+    () => list.find((s) => s.id === focusShot)?.id ?? list.find((s) => !s.line && !s.clipId)?.id ?? list.find((s) => !isFilmed(s))?.id,
   );
   // Opened on that shot once; next time, start from what is missing.
   useEffect(() => () => setFocusShot(null), [setFocusShot]);
@@ -177,7 +225,7 @@ export function ShootStep() {
   function applaud() {
     const { shots } = peek();
     const full = shots.filter(isFilmed).length;
-    cheer(full === shots.length ? "All shots filmed" : `${full} of ${shots.length} shots filmed`);
+    if (full) cheer(full === shots.length ? "All shots ready" : `${full} of ${shots.length} shots ready`);
   }
   function pick(s: Shot) {
     target.current = s.id;
@@ -201,6 +249,27 @@ export function ShootStep() {
       return false;
     }
   }
+  async function show(s: Shot, file: File) {
+    if (!s.asset) return;
+    setJobs((j) => ({ ...j, [s.id]: "busy" }));
+    try {
+      await attachAsset(s.asset, file, file.name);
+      setJobs((j) => ({ ...j, [s.id]: "" }));
+      applaud();
+    } catch (e) {
+      setJobs((j) => ({ ...j, [s.id]: errorText(e) }));
+    }
+  }
+  async function make(voice: MadeVoice, what: "read" | "fill") {
+    setPicking(null);
+    setMakeError("");
+    update({ voice });
+    try {
+      if (await (what === "fill" ? maker.fill() : maker.refresh())) applaud();
+    } catch (e) {
+      setMakeError(errorText(e));
+    }
+  }
   function upload(id: string, files: File[]) {
     const first = list.find((s) => s.id === id);
     if (!first || !files.length || jobs[id] === "busy") return;
@@ -208,7 +277,7 @@ export function ShootStep() {
     const targets = [
       first,
       ...[...list.slice(i + 1), ...list.slice(0, i)].filter(
-        (s) => s.id !== first.id && !s.clipId && !s.card && jobs[s.id] !== "busy",
+        (s) => s.id !== first.id && (!s.role || s.role === "camera") && !s.clipId && !s.card && jobs[s.id] !== "busy",
       ),
     ];
     const extra = files.slice(targets.length).map(() => newShot());
@@ -222,13 +291,18 @@ export function ShootStep() {
     });
   }
   if (!active) return null;
+  if (maker.making) return <Working making={maker.making} stop={maker.stop} />;
   const n = list.indexOf(active) + 1;
   const full = list.filter(isFilmed).length;
   const busy = jobs[active.id] === "busy";
   const card = active.card && !!active.line.trim();
   const filled = isFilmed(active);
   const scene = !active.clipId && hasScene(active) ? timeline.segments.find((s) => s.shot.id === active.id) : undefined;
-  const madeSome = list.some(hasScene);
+  const wantsAsset = active.role === "asset" && !active.clipId && !active.picture;
+  /** Something is on screen, and the line still has to be said over it. */
+  const unsaid = !!active.role && !filled && !wantsAsset && (active.clipId ? !!active.voiceOver : hasScene(active));
+  const toRead = list.some((s) => s.role && s.voice?.by !== "me" && needsVoice(s, voiceOf(project)));
+  const canVoice = ai || copiesVoices;
   const all = full === list.length;
   /** Picks a thing to do from the sheet, which gets out of the way first. */
   const then = (act: () => void) => () => {
@@ -260,7 +334,18 @@ export function ShootStep() {
           e.target.value = "";
         }}
       />
-      <StepHead title="Film it" aside={all ? (madeSome ? "All shots ready" : "All shots filmed") : `${full} of ${list.length}`} />
+      <input
+        hidden
+        type="file"
+        accept={mediaAccept}
+        ref={assetInput}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void show(active, file);
+          e.target.value = "";
+        }}
+      />
+      <StepHead title="Film it" aside={all ? "All shots ready" : `${full} of ${list.length}`} />
       <section
         key={active.id}
         aria-label={`Shot ${n}`}
@@ -298,7 +383,9 @@ export function ShootStep() {
             Preparing video…
           </p>
         ) : (
-          !preview && (
+          !preview && active.role && !scene ? (
+            <Brief shot={active} />
+          ) : !preview && (
             <div className={`my-auto ${scene ? "flex items-center gap-6 pt-8" : ""}`}>
               {scene && <SceneThumb segment={scene} className="w-28 shrink-0 rounded-2xl md:w-40" />}
               <div className="min-w-0">
@@ -307,7 +394,14 @@ export function ShootStep() {
                 >
                   {active.line || "Add your video"}
                 </p>
-                {active.direction && <p className="mt-3 text-sm text-umber">{active.direction}</p>}
+                {active.role ? (
+                  <p className="mt-3 flex items-center gap-2 text-sm text-umber">
+                    <Icon name={unsaid ? "mic" : "check"} />
+                    {unsaid ? "Say this line over it" : "Ready"}
+                  </p>
+                ) : (
+                  active.direction && <p className="mt-3 text-sm text-umber">{active.direction}</p>
+                )}
               </div>
             </div>
           )
@@ -327,7 +421,7 @@ export function ShootStep() {
                   aria-current={s.id === active.id ? "true" : undefined}
                   aria-label={`Shot ${i + 1}, ${isFilmed(s) ? "ready" : jobs[s.id] === "busy" ? "preparing" : "empty"}: ${s.line || clip?.name || "your video"}`}
                   onClick={() => select(s.id)}
-                  className={`grid h-16 w-12 place-items-center overflow-hidden rounded-xl text-sm aria-[current]:ring-2 aria-[current]:ring-ink aria-[current]:ring-offset-2 ${isFilmed(s) ? "bg-butter" : "bg-mist text-soft"}`}
+                  className={`relative grid h-16 w-12 place-items-center overflow-hidden rounded-xl text-sm aria-[current]:ring-2 aria-[current]:ring-ink aria-[current]:ring-offset-2 ${isFilmed(s) ? "bg-butter" : "bg-mist text-soft"}`}
                 >
                   {jobs[s.id] === "busy" ? (
                     <span className="spinner" />
@@ -339,8 +433,15 @@ export function ShootStep() {
                     <SceneThumb segment={made} className="size-full" />
                   ) : isFilmed(s) ? (
                     <Icon name="text" />
+                  ) : s.role ? (
+                    <Icon name={ROLE_ICON[s.role]} />
                   ) : (
                     i + 1
+                  )}
+                  {s.role && !isFilmed(s) && (clip || made) && (
+                    <span className="absolute inset-0 grid place-items-center bg-white/70 text-ink">
+                      <Icon name="mic" />
+                    </span>
                   )}
                 </button>
               </li>
@@ -357,17 +458,39 @@ export function ShootStep() {
             </Notice>
           ) : null,
         )}
+        {makeError && <Notice tone="error">{makeError}</Notice>}
       </div>
       <ActionBar>
-        {scene && !busy && (
+        {scene && !active.role && !busy && (
           <Button size="lg" onClick={() => setCamera(true)}>
             <span aria-hidden="true" className="size-3 rounded-full bg-rec" />
             Film this
           </Button>
         )}
-        {filled || (busy && all) ? (
-          <Button variant={all ? "primary" : "secondary"} size="lg" disabled={importing} onClick={() => moveOn("cut")}>
+        {(filled && all) || (busy && all) ? (
+          <Button variant="primary" size="lg" disabled={importing} onClick={() => moveOn("cut")}>
             Cut it
+          </Button>
+        ) : filled ? (
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={() => {
+              const next = nextEmpty(active.id);
+              if (next) select(next.id);
+            }}
+          >
+            Next shot
+          </Button>
+        ) : wantsAsset ? (
+          <Button variant="primary" size="lg" disabled={busy} onClick={() => assetInput.current?.click()}>
+            <Icon name="upload" />
+            Add it
+          </Button>
+        ) : unsaid ? (
+          <Button variant="primary" size="lg" disabled={busy} onClick={() => setSaying(true)}>
+            <Icon name="mic" />
+            Say it
           </Button>
         ) : (
           <>
@@ -384,8 +507,43 @@ export function ShootStep() {
         )}
       </ActionBar>
       <Dialog open={sheet === "more"} title={`Shot ${n}`} onClose={() => setSheet(null)}>
-        {filled && !card && <Row icon="camera" label={scene ? "Film this shot" : "Retake"} onClick={then(() => setCamera(true))} />}
-        {filled && !card && <Row icon="upload" label={scene ? "Upload a clip instead" : "Upload another"} onClick={then(() => pick(active))} />}
+        {active.role === "asset" && !wantsAsset && (
+          <Row icon="picture" label="Change what it shows" onClick={then(() => assetInput.current?.click())} />
+        )}
+        {active.role && active.line.trim() && !unsaid && (preview || scene) && (
+          <Row icon="mic" label={active.voice ? "Say it again" : "Say it over the video"} onClick={then(() => setSaying(true))} />
+        )}
+        {active.role && active.role !== "camera" && (
+          <Row
+            icon="camera"
+            label="Film it instead"
+            onClick={then(() => {
+              updateShot(active.id, (s) => ({
+                role: "camera",
+                // Footage they put here themselves is a take, and stays.
+                ...(ownTakes({ shots: [{ ...s, voice: null }], brief: project.brief }).length ? {} : { clipId: null, captions: null }),
+                picture: null,
+                framing: "fill",
+                voiceOver: false,
+                // Big lettering of the line is for a full screen, not for over a face.
+                graphic: s.graphic?.kind === "words" ? null : (s.graphic ?? null),
+              }));
+            })}
+          />
+        )}
+        {active.role && active.role !== "graphic" && !active.clipId && !active.picture && active.line.trim() && (
+          <Row
+            icon="spark"
+            label="Use a motion graphic instead"
+            onClick={then(() => updateShot(active.id, (s) => ({ role: "graphic", graphic: s.graphic ?? plainWords(s.line) })))}
+          />
+        )}
+        {(filled || preview) && !card && (!active.role || active.role === "camera") && (
+          <>
+            <Row icon="camera" label={scene ? "Film this shot" : "Retake"} onClick={then(() => setCamera(true))} />
+            <Row icon="upload" label={scene ? "Upload a clip instead" : "Upload another"} onClick={then(() => pick(active))} />
+          </>
+        )}
         {card && (
           <Row
             icon="camera"
@@ -393,7 +551,7 @@ export function ShootStep() {
             onClick={then(() => updateShot(active.id, { card: false }))}
           />
         )}
-        {!filled && active.line.trim() && (
+        {!filled && !active.role && active.line.trim() && (
           <Row
             icon="text"
             label="Use a text card"
@@ -406,10 +564,20 @@ export function ShootStep() {
         {list.some((s) => s.line.trim()) && (
           <Row icon="film" label="I filmed it all in one take" onClick={() => setSheet("onetake")} />
         )}
-        {!filled && full > 0 && (
-          <Row icon="arrow" label="Cut it without the empty shots" onClick={then(() => moveOn("cut"))} />
+        {canVoice && toRead && (
+          <Row icon="play" label="Read the unsaid lines for me" onClick={then(() => setPicking("read"))} />
         )}
-        {preview ? (
+        {ai && !all && list.some((s) => s.role) && (
+          <Row icon="spark" label="Fill the empty shots for me" onClick={then(() => setPicking("fill"))} />
+        )}
+        {!all && timeline.frames > 0 && (
+          <Row
+            icon="arrow"
+            label={list.some((s) => s.role) ? "Cut it as it is" : "Cut it without the empty shots"}
+            onClick={then(() => moveOn("cut"))}
+          />
+        )}
+        {preview && active.role !== "asset" ? (
           <Row
             icon="trash"
             label="Remove clip"
@@ -440,8 +608,22 @@ export function ShootStep() {
           <Replay shot={active} clip={preview} />
         </Dialog>
       )}
+      {picking && <PickVoice close={() => setPicking(null)} onPick={(voice) => void make(voice, picking)} />}
+      {saying && (
+        <SayIt
+          shot={active}
+          close={() => setSaying(false)}
+          onDone={() => {
+            setSaying(false);
+            applaud();
+            const next = nextEmpty(active.id);
+            if (next) select(next.id);
+          }}
+        />
+      )}
       {camera && active && (
         <Camera
+          key={String(facesAway(active))}
           shot={active}
           n={n}
           close={() => setCamera(false)}
@@ -453,7 +635,8 @@ export function ShootStep() {
             if (!(await add(active, file, `Take ${n}`, true))) return;
             const next = nextEmpty(active.id);
             if (next) select(next.id);
-            else setCamera(false);
+            // The next one may be something to show, or a line to say.
+            if (!next || (next.role && next.role !== "camera")) setCamera(false);
           }}
         />
       )}

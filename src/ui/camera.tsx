@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ANGLE_INFO } from "@/core/angles";
 import type { Shot } from "@/core/types";
+import { AngleGuide } from "./angle";
 import { Button, Icon, IconButton, timecode, useBackGuard, useErrorText } from "./kit";
 
 const formats = [
@@ -41,7 +43,8 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
   const recorder = useRef<MediaRecorder | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const heard = useRef(false);
-  const [front, setFront] = useState(true);
+  const angle = shot.role === "camera" ? shot.angle : undefined;
+  const [front, setFront] = useState(!(angle && ANGLE_INFO[angle].rear));
   const [attempt, retry] = useState(0);
   const [phase, setPhase] = useState<
     "opening" | "ready" | "countdown" | "recording" | "processing" | "review" | "saving" | "failed"
@@ -276,6 +279,9 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
           playsInline
           className={`absolute inset-x-0 top-[9%] h-[72%] w-full rounded-3xl object-contain ${review ? "" : "invisible"}`}
         />
+        {angle && (phase === "ready" || phase === "countdown") && (
+          <AngleGuide key={shot.id} angle={angle} dashed className="pointer-events-none absolute inset-x-0 top-[16%] mx-auto h-[62%] text-white/80" />
+        )}
         <div className="relative bg-gradient-to-b from-stage/85 via-stage/60 to-transparent pb-10">
           <div className="flex min-h-14 items-center justify-between pr-3 pl-6">
             <span className="text-sm">Shot {n}</span>
@@ -298,7 +304,11 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
               className="max-h-[30dvh] overflow-y-auto px-6 text-center wrap-anywhere"
             >
               <p className="font-display text-[28px] leading-9 font-bold">{shot.line}</p>
-              {shot.direction && <p className="mt-2 text-sm text-signal">{shot.direction}</p>}
+              {(angle || shot.direction) && (
+                <p className="mt-2 text-sm text-signal">
+                  {[angle && `${ANGLE_INFO[angle].name}.`, shot.direction].filter(Boolean).join(" ")}
+                </p>
+              )}
             </div>
           )}
         </div>

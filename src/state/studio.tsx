@@ -13,9 +13,9 @@ import {
 import * as db from "@/core/db";
 import { withScriptSpelling } from "@/core/captions";
 import { clipSound, estimateCaptions, hearClip, type ListenProgress } from "@/core/listen";
-import { importClip, UserError } from "@/core/media";
+import { importClip, importImage, UserError } from "@/core/media";
 import { cutOneTake } from "@/core/one-take";
-import { copyReel, mediaOf, newProject, newShot, withoutLost } from "@/core/project";
+import { copyReel, mediaOf, newBrief, newProject, newShot, withoutLost } from "@/core/project";
 import { buildTimeline, trimToSpeech, type Timeline } from "@/core/timeline";
 import type { Clip, Project, Shot, Step } from "@/core/types";
 
@@ -48,6 +48,11 @@ export interface Studio {
   setFocusShot: (id: string | null) => void;
   /** Whether this server can write, voice and draw. */
   ai: boolean;
+  /** Whether it can also copy somebody's own voice. */
+  copiesVoices: boolean;
+  /** Take in something of the person's own, and put it in every shot that waits for it. */
+  attachAsset: (assetId: string, file: Blob, name: string) => Promise<void>;
+  removeAsset: (assetId: string) => void;
   update: (patch: Partial<Project> | ((p: Project) => Partial<Project>)) => void;
   updateShot: (id: string, patch: Partial<Shot> | ((s: Shot) => Partial<Shot>)) => void;
   setStep: (step: Step) => void;
@@ -87,10 +92,26 @@ export function useStudio(): Studio {
   return studio;
 }
 
+/** How somebody's own file fills a shot. Without speech in it, their voice goes over it. */
+export function shows(clip: Clip, speaks: boolean): Partial<Shot> {
+  if (clip.kind === "picture") return { picture: clip.id, clipId: null, framing: "fit", focus: 0.5, voiceOver: false };
+  const portrait = Math.abs(clip.width / clip.height - 9 / 16) < 0.12;
+  return {
+    clipId: clip.id,
+    picture: null,
+    trimStart: 0,
+    trimEnd: clip.duration,
+    framing: portrait ? "fill" : "fit",
+    focus: 0.5,
+    captions: null,
+    voiceOver: !speaks,
+  };
+}
+
 const LEAVE = "This reel couldn’t be saved on this device. Leave it and lose the changes?";
 
 function isBlank(p: Project): boolean {
-  return !p.idea.trim() && !p.postText?.trim() && p.shots.every((s) => !s.line.trim() && !s.clipId);
+  return !p.idea.trim() && !p.postText?.trim() && !p.brief?.assets.some((a) => a.clipId) && p.shots.every((s) => !s.line.trim() && !s.clipId);
 }
 
 function remember(id: string) {
@@ -108,6 +129,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState(0);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [ai, setAi] = useState(false);
+  const [copiesVoices, setCopiesVoices] = useState(false);
   const latest = useRef(project);
   const clipsRef = useRef(clips);
   const saved = useRef<Project | null>(null);
@@ -203,9 +225,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (latest.current.id !== p.id) setSession((n) => n + 1);
       saved.current = p;
       // Never claim footage that is not there.
-      const lost = p.shots.some((s) => mediaOf(s).some((id) => !footage.has(id)));
+      const lost = mediaOf(p).some((id) => !footage.has(id));
       const shots = p.shots.map((s) => withoutLost(s, footage));
-      commit(lost || step !== p.step ? { ...p, shots, step } : p);
+      const brief = p.brief && {
+        ...p.brief,
+        assets: p.brief.assets.map((a) => (a.clipId && !footage.has(a.clipId) ? { ...a, clipId: null } : a)),
+      };
+      commit(lost || step !== p.step ? { ...p, shots, step, ...(brief ? { brief } : {}) } : p);
       setFocusShot(null);
       setSaveState("saved");
       remember(p.id);
@@ -234,7 +260,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     })();
     fetch("/api/ai")
       .then((r) => r.json())
-      .then((r: { available?: boolean }) => live && setAi(r.available === true))
+      .then((r: { available?: boolean; copiesVoices?: boolean }) => {
+        if (!live) return;
+        setAi(r.available === true);
+        setCopiesVoices(r.copiesVoices === true);
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -302,7 +332,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   /** Lets go of unused footage in this tab. Storage lets go of it with the next successful save. */
   const forgetUnused = useCallback(() => {
-    const used = new Set(latest.current.shots.flatMap(mediaOf));
+    const used = new Set(mediaOf(latest.current));
     const kept = [...clipsRef.current].filter(([id]) => used.has(id));
     if (kept.length !== clipsRef.current.size) putClips(new Map(kept));
   }, [putClips]);
@@ -342,7 +372,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       keep(clip);
       updateShot(shotId, (s) => ({
         // Silent footage goes under the voice that was made for this line.
-        voiceOver: !!s.voice && !sound.speech.length,
+        voiceOver: (!!s.voice || s.role === "asset" || s.role === "graphic") && !sound.speech.length,
         clipId: clip.id,
         trimStart: trim.start,
         trimEnd: trim.end,
@@ -377,6 +407,52 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       await flush();
     },
     [flush, keep, isOpen, updateShot, forgetUnused],
+  );
+
+  const attachAsset = useCallback<Studio["attachAsset"]>(
+    (assetId, file, name) => whileImporting(async () => {
+      const projectId = latest.current.id;
+      const clip = file.type.startsWith("image/")
+        ? await importImage(file, name, projectId)
+        : await importClip(file, { projectId, name, recorded: false });
+      const { speech } = clip.kind === "picture" ? { speech: [] } : await clipSound(clip);
+      if (!isOpen(projectId)) return;
+      const before = latest.current.brief?.assets.find((a) => a.id === assetId)?.clipId;
+      keep(clip);
+      update((p) => {
+        const brief = p.brief ?? newBrief();
+        const assets = brief.assets.map((a) => (a.id === assetId ? { ...a, clipId: clip.id, speaks: speech.length > 0 } : a));
+        return {
+          brief: { ...brief, assets },
+          shots: p.shots.map((s) => {
+            if (s.role !== "asset" || s.asset !== assetId) return s;
+            const now = s.clipId ?? s.picture;
+            return now && now !== before ? s : { ...s, ...shows(clip, speech.length > 0) };
+          }),
+          checked: p.checked?.filter((id) => p.shots.find((s) => s.id === id)?.asset !== assetId) ?? [],
+        };
+      });
+      forgetUnused();
+      await flush();
+    }),
+    [flush, whileImporting, keep, isOpen, update, forgetUnused],
+  );
+
+  const removeAsset = useCallback<Studio["removeAsset"]>(
+    (assetId) => {
+      update((p) => ({
+        ...(p.brief
+          ? { brief: { ...p.brief, assets: p.brief.assets.map((a) => (a.id === assetId ? { ...a, clipId: null } : a)) } }
+          : {}),
+        shots: p.shots.map((s) =>
+          s.role === "asset" && s.asset === assetId
+            ? { ...s, clipId: null, picture: null, trimStart: 0, trimEnd: 0, captions: null, voiceOver: false }
+            : s,
+        ),
+      }));
+      forgetUnused();
+    },
+    [update, forgetUnused],
   );
 
   const attachOneTake = useCallback<Studio["attachOneTake"]>(
@@ -499,6 +575,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       notice,
       dismissNotice,
       ai,
+      copiesVoices,
+      attachAsset,
+      removeAsset,
       update,
       updateShot,
       setStep,
@@ -512,7 +591,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       deleteProject,
     }),
     [
-      ready, project, peek, peekTimeline, isOpen, session, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, update, updateShot, setStep,
+      ready, project, peek, peekTimeline, isOpen, session, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, copiesVoices, attachAsset, removeAsset, update, updateShot, setStep,
       attachClip, removeClip, addMedia, attachOneTake, openProject, startProject, deleteProject,
     ],
   );
