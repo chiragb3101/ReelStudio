@@ -2,7 +2,7 @@
 
 @AGENTS.md
 
-ReelStudio helps a person make a reel in minutes, with them in it: questions and requests for their own screenshots, a script drafted and improved together, a shot list with camera angles, then an automatic edit of their footage, their pictures, motion graphics and captions, rendered in the browser. It makes people faster; it is not a box that makes reels for them. AI voices and pictures only fill what the person chose not to do. Never cut the AI features to simplify. Read README.md for the map of the code and the commands.
+ReelStudio helps a person make a reel in minutes, with them in it: questions and requests for their own screenshots, a script drafted and improved together, a shot list with camera angles, then an automatic edit of their footage, their pictures, animation written for each line, captions and music, rendered in the browser. English, Hindi and Hinglish, on camera or without. It makes people faster; it is not a box that makes reels for them. AI voices and pictures only fill what the person chose not to do. Never cut the AI features to simplify. Read README.md for the map of the code and the commands.
 
 ## Rules that keep it working
 
@@ -14,7 +14,13 @@ ReelStudio helps a person make a reel in minutes, with them in it: questions and
 - Nothing is planned or made before the script is approved; a line changed afterwards needs approving again (`planned` on `Shot`). Never replace what the person filmed, said or added.
 - A fact the AI added carries its source. Links come only from pages the server really found, never from the model's text.
 - A voice is copied only after the server heard the consent and that day's words. Only signed voice ids are ever used.
-- Never show canned text as AI output, and never run model output as code. Motion graphics are `Graphic` data, animated by `src/core/graphics.ts`.
+- Never show canned text as AI output.
+- Animations (`Shot.art`) are code a model wrote, steered by strangers, so treat it as hostile: it runs only in `public/stage.js`, in a worker inside the sandboxed frame of `src/core/stage.ts` with no origin and no network. Never on the server, never in the page, never with `allow-same-origin`. The e2e test "written code cannot reach…" must keep passing. `Graphic` data is what is drawn when there is no AI.
+- What `public/stage.js` offers a scene and what `src/server/scene-prompt.ts` tells the model must match. Scenes that exist in people's reels keep calling the old names.
+- Where an animation goes is `Shot.layout`; ask `placeOf` in `src/core/timeline.ts`. Captions, Instagram's buttons and the person each have their place in `src/core/safe.ts`; the prompt and the drawing both read it.
+- `src/state/workshop.tsx` makes scenes in the background, and each one costs money: never start one twice for the same `order`, and keep failures so they are not retried by themselves.
+- Music in the file is composed on the device, composed by AI, or the person's own. A song from Instagram is only ever named (`Music.song`) and added by Instagram.
+- What Meta gives us to act for a person stays in the sealed HTTP-only cookie of `src/server/instagram.ts`. Never log it or send it to the browser's scripts.
 - A drawn frame depends only on the segment and the frame number, so preview, seek and export agree.
 - Every file a reel uses, in a shot or in `Brief.assets`, goes through `mediaOf` in `src/core/project.ts`, or saving deletes it.
 - `/api/ai` is open to strangers: every task needs a cost in `CENTS`, and pictures are drawn only from prompts the server signed.

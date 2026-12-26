@@ -1,4 +1,5 @@
-import { findSpeech, snapToSpeech, spread, tokenize, withScriptSpelling } from "./captions";
+import { alignTokens, findSpeech, snapToSpeech, spread, tokenize, withScriptSpelling } from "./captions";
+import { latin } from "./hindi";
 import { readAudio } from "./media";
 import type { Captions, Clip, Word } from "./types";
 import type { WhisperReply, WhisperRequest } from "./whisper.worker";
@@ -124,7 +125,7 @@ export async function hearClip(
   if (!speech.length) return [];
   if (onProgress) watchers.add(onProgress);
   try {
-    const words = await transcribe(samples.slice(), language, signal);
+    const words = await transcribe(samples.slice(), language === "hinglish" ? "hi" : language, signal);
     const real = words
       .filter((w) => speech.some((r) => w.start < r.end + 0.4 && w.end > r.start - 0.4))
       .map((w) => ({ ...w, end: Math.min(w.end, clip.duration) }))
@@ -143,11 +144,24 @@ export async function hearCaptions(
   onProgress?: (p: ListenProgress) => void,
 ): Promise<Captions | null> {
   const heard = await hearClip(clip, language, signal, onProgress);
-  return heard.length ? { words: withScriptSpelling(heard, line), source: "heard", line } : null;
+  if (!heard.length) return null;
+  const script = tokenize(line);
+  if (language !== "en" && script.length) {
+    // The small model often mishears other languages. When it recognised too little, what was written is
+    // the better guess, laid over the parts where somebody speaks.
+    const known = alignTokens(script, heard.map((w) => w.text)).filter((i) => i >= 0).length;
+    if (known < script.length / 2) return { words: spread(script, (await clipSound(clip)).speech), source: "heard", line };
+  }
+  return { words: asWritten(withScriptSpelling(heard, line), language), source: "heard", line };
 }
+
+/** Hinglish is heard as Hindi, but read in Latin letters. */
+export const asWritten = (words: Word[], language: string): Word[] =>
+  language === "hinglish" ? words.map((w) => ({ ...w, text: latin(w.text) })) : words;
 
 export const LANGUAGES: ReadonlyArray<{ code: string; name: string }> = [
   { code: "en", name: "English" },
+  { code: "hinglish", name: "Hinglish" },
   { code: "hi", name: "Hindi" },
   { code: "es", name: "Spanish" },
   { code: "pt", name: "Portuguese" },

@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { aiResults, challenge, copiedVoice, type AiRequest, type AiResult, type Challenge, type CopiedVoice } from "./ai-contract";
+import { aiResults, challenge, copiedVoice, type AiAsk, type AiResult, type Challenge, type CopiedVoice } from "./ai-contract";
 import { UserError } from "./media";
 
 /** The voice copy is no longer there, so it has to be made again. */
 export class VoiceGone extends UserError {}
 
-async function call<T>(path: string, init: RequestInit, shape: z.ZodType<T>): Promise<T> {
+export async function call<T>(path: string, init: RequestInit, shape: z.ZodType<T>): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, init);
@@ -23,7 +23,7 @@ async function call<T>(path: string, init: RequestInit, shape: z.ZodType<T>): Pr
 }
 
 /** Ask the server's AI for something. Throws UserError with a readable message. */
-export async function askAi<R extends AiRequest>(request: R, signal?: AbortSignal): Promise<AiResult<R["task"]>> {
+export async function askAi<R extends AiAsk>(request: R, signal?: AbortSignal): Promise<AiResult<R["task"]>> {
   const init = {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -10,17 +10,24 @@ export const CENTS: Record<AiRequest["task"], number> = {
   /** Includes looking facts up on the web. */
   script: 5,
   plan: 4,
-  graphic: 1,
   rewrite: 1,
   openings: 1,
   post: 1,
+  scene: 5,
+  coach: 2,
+  review: 4,
+  music: 5,
   voice: 1,
   /** The least; reading is paid by the letter, see costOf. */
   speak: 2,
   picture: 1,
 };
-export const costOf = (r: AiRequest): number =>
-  r.task === "speak" ? Math.max(CENTS.speak, Math.ceil(r.line.length / 40)) : CENTS[r.task];
+export const costOf = (r: AiRequest): number => {
+  if (r.task === "speak") return Math.max(CENTS.speak, Math.ceil(r.line.length / 40));
+  // Looking a scene over mostly reads; writing one is what costs.
+  if (r.task === "scene" && r.now && !r.ask && r.frames.length) return 3;
+  return CENTS[r.task];
+};
 /** Copying a voice costs little, but the account holds only so many. */
 export const COPY_CENTS = 15;
 
@@ -35,7 +42,7 @@ export function limitsFromEnv(env: Record<string, string | undefined>): Limits {
     return v?.trim() && Number.isInteger(n) && n >= 0 ? n : fallback;
   };
   return {
-    perVisitorPerHour: read(env.AI_CENTS_PER_VISITOR_HOUR, 60),
+    perVisitorPerHour: read(env.AI_CENTS_PER_VISITOR_HOUR, 250),
     perDay: read(env.AI_CENTS_PER_DAY, 500),
   };
 }

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { LANGUAGES, type ListenProgress } from "@/core/listen";
 import { ANGLE_INFO } from "@/core/angles";
 import { hasScene, isFilmed, needsVoice, newShot, ownTakes, plainWords, voiceOf } from "@/core/project";
-import type { Clip, MadeVoice, Role, Shot } from "@/core/types";
+import type { Clip, Layout, MadeVoice, Role, Shot } from "@/core/types";
 import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
 import { AngleGuide } from "./angle";
@@ -24,6 +24,7 @@ import {
 } from "./kit";
 import { Camera } from "./camera";
 import { useRewards } from "./rewards";
+import { CoachSheet } from "./review-sheet";
 import { SceneThumb } from "./scene";
 import { PickVoice, SayIt } from "./voice";
 
@@ -156,6 +157,15 @@ function OneTake({ close }: { close: () => void }) {
 const facesAway = (s: Shot) => s.role === "camera" && !!s.angle && !!ANGLE_INFO[s.angle].rear;
 const ROLE_ICON: Record<Role, IconName> = { camera: "camera", asset: "picture", graphic: "spark" };
 
+/** What the framing has to allow for, when an animation shares it. */
+const LEAVE_ROOM: Partial<Record<Layout, string>> = {
+  over: "Leave some space above your head for the animation.",
+  behind: "You’ll be cut out in front of an animation, so step back until your waist shows.",
+  below: "Your half is the top one: head and shoulders.",
+  above: "Your half is the bottom one: head and shoulders.",
+  corner: "You’ll be small in a corner, so keep it to head and shoulders.",
+};
+
 /** What to do for one planned shot, and how to frame it. */
 function Brief({ shot }: { shot: Shot }) {
   const { project } = useStudio();
@@ -182,7 +192,11 @@ function Brief({ shot }: { shot: Shot }) {
         )
       )}
       <p className="font-display text-[28px] leading-9 font-bold wrap-anywhere">{shot.line || "Add your video"}</p>
-      {shot.direction && shot.direction !== asset?.name && <p className="-mt-2 text-sm text-umber">{shot.direction}</p>}
+      {(LEAVE_ROOM[(angle && shot.layout) || "full"] || (shot.direction && shot.direction !== asset?.name)) && (
+        <p className="-mt-2 text-sm text-umber">
+          {shot.direction !== asset?.name && shot.direction} {angle && LEAVE_ROOM[shot.layout ?? "full"]}
+        </p>
+      )}
     </div>
   );
 }
@@ -208,6 +222,7 @@ export function ShootStep() {
   const active = list.find((s) => s.id === activeId) ?? list[0];
   const [camera, setCamera] = useState(false);
   const [replay, setReplay] = useState(false);
+  const [coached, setCoached] = useState(false);
   const [drag, setDrag] = useState(false);
   const [jobs, setJobs] = useState<Record<string, string>>({});
   const [sheet, setSheet] = useState<"more" | "onetake" | null>(null);
@@ -461,6 +476,11 @@ export function ShootStep() {
         {makeError && <Notice tone="error">{makeError}</Notice>}
       </div>
       <ActionBar>
+        {ai && preview && filled && active.line.trim() && (!active.role || active.role === "camera") && !busy && (
+          <Button size="lg" onClick={() => setCoached(true)}>
+            How was it?
+          </Button>
+        )}
         {scene && !active.role && !busy && (
           <Button size="lg" onClick={() => setCamera(true)}>
             <span aria-hidden="true" className="size-3 rounded-full bg-rec" />
@@ -607,6 +627,17 @@ export function ShootStep() {
         <Dialog open title="Replay" onClose={() => setReplay(false)}>
           <Replay shot={active} clip={preview} />
         </Dialog>
+      )}
+      {coached && preview && (
+        <CoachSheet
+          shot={active}
+          clip={preview}
+          close={() => setCoached(false)}
+          onRetake={() => {
+            setCoached(false);
+            setCamera(true);
+          }}
+        />
       )}
       {picking && <PickVoice close={() => setPicking(null)} onPick={(voice) => void make(voice, picking)} />}
       {saying && (

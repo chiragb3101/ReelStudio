@@ -5,17 +5,23 @@ import { answer, wrote } from "@/server/openrouter";
 import { readUpTo } from "@/server/read";
 import { fail, sameSite, visitorOf } from "@/server/visitor";
 
-export const maxDuration = 60;
+/** Writing a scene as code can take two minutes. */
+export const maxDuration = 180;
 
 const MAX_BODY = 60_000;
+/** With stills to look at. Vercel passes on 4.5 MB at most. */
+const MAX_WITH_PICTURES = 1_600_000;
 
 const FAILED: Record<AiRequest["task"], string> = {
   questions: "We couldn't get your questions ready. Try again in a minute.",
   script: "The script couldn't be written this time. Nothing was lost. Try again in a minute.",
   plan: "Your shots couldn't be planned this time. Nothing was lost. Try again in a minute.",
-  graphic: "That graphic couldn't be made. Try again, or change it by hand.",
   rewrite: "The line couldn't be rewritten. Try again, or change it yourself.",
   openings: "Other openings couldn't be written. Try again, or change the first line yourself.",
+  scene: "That animation couldn't be made. Try again in a minute.",
+  coach: "The director couldn't look at that take just now. Try again, or trust your own eye.",
+  review: "The review didn't work this time. Try again in a minute.",
+  music: "The track couldn't be made. The built-in music still works.",
   post: "The post text couldn't be written. Try again, or write it yourself.",
   voice: "The voice couldn't be made. Try again in a minute.",
   speak: "Your voice couldn't be used just now. Try again in a minute.",
@@ -33,7 +39,7 @@ export async function POST(request: Request) {
   if (!process.env.OPENROUTER_API_KEY) return fail(503, "AI isn't switched on here. You can write and film it yourself.");
   if (!sameSite(request)) return fail(403, "This only works from inside ReelStudio.");
 
-  const raw = await readUpTo(request, MAX_BODY);
+  const raw = await readUpTo(request, MAX_WITH_PICTURES);
   if (raw === null) return fail(413, "That's too much text. Shorten it and try again.");
   let json: unknown;
   try {
@@ -41,6 +47,8 @@ export async function POST(request: Request) {
   } catch {
     return fail(400, "That request didn't make sense. Reload the page and try again.");
   }
+  const seen = typeof json === "object" && json !== null && "frames" in json;
+  if (raw.length > MAX_BODY && !seen) return fail(413, "That's too much text. Shorten it and try again.");
   const parsed = aiRequest.safeParse(json);
   if (!parsed.success) return fail(400, "Write a little more first, or shorten very long lines.");
   const { data } = parsed;
@@ -68,7 +76,7 @@ export async function POST(request: Request) {
 
   try {
     // Finish inside maxDuration, so the person gets a sentence and not a gateway error.
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(55_000)]);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(data.task === "scene" ? 170_000 : data.task === "music" || data.task === "plan" ? 110_000 : 55_000)]);
     return Response.json({ result: await answer(data, signal) });
   } catch (e) {
     if (e instanceof NoSuchVoice) return fail(410, "Your copied voice is no longer stored. Copy it again, or record the line.");

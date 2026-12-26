@@ -1,3 +1,4 @@
+import { inDevanagari, soundsLike } from "./hindi";
 import type { Word } from "./types";
 
 export const normal = (w: string) =>
@@ -35,8 +36,10 @@ const SAME = 0.6;
 
 /** Order-preserving best alignment; result[i] is the index in `b` matched to a[i], or -1. */
 export function alignTokens(a: readonly string[], b: readonly string[]): number[] {
-  const A = a.map(normal);
-  const B = b.map(normal);
+  // Hindi is heard in one script and may be written in the other, so it is compared by sound.
+  const key = a.some(inDevanagari) || b.some(inDevanagari) ? soundsLike : normal;
+  const A = a.map(key);
+  const B = b.map(key);
   const score = Array.from({ length: A.length + 1 }, () => new Float64Array(B.length + 1));
   const sim = (i: number, j: number) => {
     const s = similarity(A[i], B[j]);
@@ -124,8 +127,13 @@ export function withScriptSpelling(raw: readonly Word[], script: string): Word[]
     const run = heard.slice(i, j);
     const missing = tokens.slice(i > 0 ? match[i - 1] + 1 : 0, j < heard.length ? match[j] : tokens.length);
     // "on the charge" where the script has "undercharge": a mishearing, not an ad-lib.
-    const same = similarity(normal(run.map((w) => w.text).join("")), normal(missing.join("")));
-    if (missing.length && run.length <= 4 && missing.length <= 4 && same >= 0.5) {
+    const said = run.map((w) => w.text).join("");
+    const meant = missing.join("");
+    const key = inDevanagari(said + meant) ? soundsLike : normal;
+    const same = similarity(key(said), key(meant));
+    // One word in place of one, where the script is followed beside it.
+    const slip = run.length === 1 && missing.length === 1 && heard.length > 2;
+    if (slip || (missing.length && run.length <= 4 && missing.length <= 4 && same >= 0.5)) {
       out.push(...spread(missing, [{ start: run[0].start, end: run[run.length - 1].end }]));
     } else out.push(...run.map((w) => ({ ...w })));
     i = j;
@@ -246,12 +254,12 @@ export interface CaptionPage {
   end: number;
 }
 
-/** Group words into the few-at-a-time chunks shown on screen. */
 /** Words heard inside a stretch of the clip. What the editor lists and the reel shows. */
 export function wordsWithin(words: readonly Word[], start: number, end: number): Word[] {
   return words.filter((w) => w.start < end - 0.05 && w.end > start + 0.05);
 }
 
+/** Group words into the few-at-a-time chunks shown on screen. */
 export function paginate(words: readonly Word[], maxWords = 4, maxChars = 18): CaptionPage[] {
   const pages: CaptionPage[] = [];
   let current: Word[] = [];

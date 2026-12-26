@@ -1,11 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import type { Segment } from "@/core/timeline";
 import type { Graphic, GraphicKind } from "@/core/types";
-import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
-import { Button, Dialog, Icon, IconButton, Notice, useErrorText } from "./kit";
+import { Button, Dialog, Icon, IconButton } from "./kit";
 import { SceneThumb } from "./scene";
 
 const KINDS: { value: GraphicKind | "none"; label: string; least: number; most: number }[] = [
@@ -18,17 +16,11 @@ const KINDS: { value: GraphicKind | "none"; label: string; least: number; most: 
   { value: "none", label: "None", least: 0, most: 0 },
 ];
 
-/** Change a shot's motion graphic, by asking or by hand. */
+/** Change a shot's simple graphic by hand. What there is without an AI to animate it. */
 export function GraphicSheet({ segment, close }: { segment: Segment; close: () => void }) {
-  // Its own, so a change here leaves voices and pictures under way alone. Closing the sheet stops it.
-  const maker = useMaker();
-  const { ai, updateShot } = useStudio();
+  const { updateShot } = useStudio();
   const { shot } = segment;
   const { graphic } = shot;
-  const [wish, setWish] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const errorText = useErrorText();
   const kind = KINDS.find((k) => k.value === (graphic?.kind ?? "none"));
   const valued = graphic?.kind === "number" || graphic?.kind === "chart";
   const set = (patch: Partial<Graphic>) => updateShot(shot.id, (s) => (s.graphic ? { graphic: { ...s.graphic, ...patch } } : {}));
@@ -54,17 +46,6 @@ export function GraphicSheet({ segment, close }: { segment: Segment; close: () =
       },
     });
   }
-  async function ask() {
-    setBusy(true);
-    setError("");
-    try {
-      if (await maker.regraphic(shot, wish)) setWish("");
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <Dialog
       open
@@ -72,32 +53,7 @@ export function GraphicSheet({ segment, close }: { segment: Segment; close: () =
       onClose={close}
     >
       {segment.kind === "scene" && <SceneThumb segment={segment} className="mx-auto mb-4 h-[30dvh] rounded-2xl" />}
-      {ai && shot.line.trim() && (
-        <form
-          className="mb-6"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (wish.trim().length > 1) void ask();
-          }}
-        >
-          <label className="block text-sm text-soft">
-            Ask for a change
-            <input
-              className="field mt-2"
-              maxLength={400}
-              value={wish}
-              readOnly={busy}
-              placeholder="Show it as three steps"
-              onChange={(e) => setWish(e.target.value)}
-            />
-          </label>
-          <Button type="submit" className="mt-3 w-full" variant="primary" busy={busy} disabled={wish.trim().length < 2}>
-            Change it
-          </Button>
-          {error && <Notice tone="error">{error}</Notice>}
-        </form>
-      )}
-      <fieldset disabled={busy}>
+      <div>
         <div role="group" aria-label="Kind of graphic" className="flex flex-wrap gap-2">
           {KINDS.map((k) => (
             <button
@@ -169,7 +125,7 @@ export function GraphicSheet({ segment, close }: { segment: Segment; close: () =
             )}
           </div>
         )}
-      </fieldset>
+      </div>
     </Dialog>
   );
 }

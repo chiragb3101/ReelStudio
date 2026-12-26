@@ -72,7 +72,11 @@ export function WriteStep() {
   }
   async function approve() {
     update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
-    if (await run(maker.plan)) advance("shoot");
+    if (!(await run(maker.plan))) return;
+    if (!peek().faceless) return advance("shoot");
+    // Nothing to film: the lines are read out, and it goes straight to the cut. A voice that failed is offered there again.
+    await run(maker.fill);
+    advance("cut");
   }
 
   const { making } = maker;
@@ -213,7 +217,7 @@ function Chat({
 /** Different ways to begin, to pick one from. */
 function Openings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (line: string) => void; close: () => void }) {
   const { project } = useStudio();
-  const { idea, tone } = project;
+  const { idea, tone, language: lang } = project;
   const [offers, setOffers] = useState<AiResult<"openings">["openings"]>([]);
   const [error, setError] = useState("");
   const errorText = useErrorText();
@@ -221,6 +225,7 @@ function Openings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (l
     task: "openings" as const,
     idea: idea.trim().slice(0, 4000),
     tone,
+    lang,
     script: shots.map((s) => s.line.trim().slice(0, 600)).filter(Boolean).slice(0, 20),
   }));
   useEffect(() => {
@@ -418,7 +423,7 @@ function Lines({
         .map((s) => s.line.slice(0, 600))
         .filter(Boolean)
         .slice(0, 20);
-      const { line } = await askAi({ task: "rewrite", how, line: active.line, tone, script }, controller.signal);
+      const { line } = await askAi({ task: "rewrite", how, line: active.line, tone, lang: project.language, script }, controller.signal);
       if (controller.signal.aborted) return;
       setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, sources: active.sources ?? [], result: line } }));
       edit(current, { line });

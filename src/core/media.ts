@@ -202,6 +202,20 @@ export async function importVoice(data: string, type: string, projectId: string)
   return voiceClip(fromBase64(data, type), projectId, "Voice");
 }
 
+/** Keep a track the app had made. */
+export async function importTrack(data: string, type: string, projectId: string): Promise<Clip> {
+  return { ...(await voiceClip(fromBase64(data, type), projectId, "Made for this reel")), kind: "music" };
+}
+
+/** Take in somebody's own track. A video works too: only its sound is used. */
+export async function importMusic(file: Blob, name: string, projectId: string): Promise<Clip> {
+  if (file.size > 60 * 1024 ** 2) throw new UserError("That track is over 60 MB. An MP3 or M4A of the song works.");
+  const clip = await voiceClip(file, projectId, name).catch(() => {
+    throw new UserError("This browser can't read that file. An MP3, M4A or WAV works.");
+  });
+  return { ...clip, kind: "music" };
+}
+
 async function voiceClip(blob: Blob, projectId: string, name: string): Promise<Clip> {
   const input = openInput(blob);
   try {

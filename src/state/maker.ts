@@ -3,6 +3,7 @@ import { askAi, keepVoice, myVoice, VoiceGone } from "@/core/ai";
 import type { ACCENT_NAMES, AiResult } from "@/core/ai-contract";
 import { normal, tokenize, withScriptSpelling } from "@/core/captions";
 import { tidyGraphic } from "@/core/graphics";
+import { TEMPO } from "@/core/synth";
 import { estimateCaptions } from "@/core/listen";
 import { importPicture, importVoice, UserError } from "@/core/media";
 import { isFilmed, needsVoice, newBrief, newId, ownTakes, plainWords, relined, voiceOf } from "@/core/project";
@@ -32,9 +33,12 @@ function asGraphic(g: Planned["graphic"]): Graphic | null {
 }
 
 /** Lay the plan over a shot. What the person already filmed, said or added stays. */
-function dress(shot: Shot, made: Planned, assets: Asset[], clips: ReadonlyMap<string, Clip>): Shot {
+function dress(shot: Shot, made: Planned, assets: Asset[], clips: ReadonlyMap<string, Clip>, faceless = false): Shot {
   // A take of their own makes it a camera shot, unless it was put there as something to show.
-  const role = shot.clipId || shot.voice || shot.picture ? (shot.role ?? "camera") : made.role;
+  const own = shot.clipId || shot.voice || shot.picture;
+  // Without a camera, the only thing to wait for is what they already gave.
+  const there = made.role === "asset" && assets.some((a) => a.id === made.asset && a.clipId);
+  const role = own ? (shot.role ?? "camera") : faceless && !there ? "graphic" : made.role;
   const graphic = asGraphic(made.graphic);
   const spell = (text: string) => tokenize(text).map(normal).join(" ");
   // Over footage the captions already say the line.
@@ -50,6 +54,9 @@ function dress(shot: Shot, made: Planned, assets: Asset[], clips: ReadonlyMap<st
     emphasis: made.emphasis.slice(0, 4),
     transition: made.transition,
     pictureIdea: made.picture,
+    layout: made.layout,
+    visual: made.visual.trim(),
+    energy: made.energy,
     card: false,
   };
   if (role === "graphic" && !next.graphic) next.graphic = plainWords(shot.line);
@@ -108,8 +115,8 @@ const listed = (p: Project) =>
 
 /** What only the person can know, before anything is written. */
 async function question(studio: Studio, signal: AbortSignal) {
-  const { id, idea, tone } = studio.peek();
-  const made = await askAi({ task: "questions", idea, tone }, signal);
+  const { id, idea, tone, language: lang } = studio.peek();
+  const made = await askAi({ task: "questions", idea, tone, lang }, signal);
   signal.throwIfAborted();
   if (!studio.isOpen(id)) return;
   studio.update((p) => ({
@@ -136,6 +143,8 @@ async function script(studio: Studio, ask: string, signal: AbortSignal) {
       task: "script",
       idea: before.idea,
       tone: before.tone,
+      lang: before.language,
+      faceless: !!before.faceless,
       answers: brief.questions
         .filter((q) => q.answer.trim())
         .map((q) => ({ question: q.text.slice(0, 300), answer: q.answer.trim().slice(0, 1000) })),
@@ -176,12 +185,14 @@ async function plan(studio: Studio, signal: AbortSignal) {
   const { id, ...before } = studio.peek();
   const lines = checked({ ...before, id });
   const made = await askAi(
-    { task: "plan", idea: before.idea, tone: before.tone, script: lines.map((s) => s.line.trim()), assets: listed({ ...before, id }) },
+    { task: "plan", idea: before.idea, tone: before.tone, lang: before.language, faceless: !!before.faceless, script: lines.map((s) => s.line.trim()), assets: listed({ ...before, id }).filter((a) => a.have || !before.faceless) },
     signal,
   );
   signal.throwIfAborted();
   if (!studio.isOpen(id)) return;
   studio.update((p) => {
+    const again = p.shots.some((s) => s.planned);
+    const { lettering, ...look } = made.look;
     const brief = p.brief ?? newBrief();
     const assets = [...brief.assets];
     const shots = p.shots
@@ -189,14 +200,17 @@ async function plan(studio: Studio, signal: AbortSignal) {
       .map((s) => {
         const i = lines.findIndex((l) => l.id === s.id);
         const shot = made.shots[i];
-        return !shot || s.planned === s.line || s.line !== lines[i].line ? s : dress(s, shot, assets, studio.clips);
+        return !shot || s.planned === s.line || s.line !== lines[i].line ? s : dress(s, shot, assets, studio.clips, !!p.faceless);
       });
     // Later on, an unused one may have been taken out on purpose.
-    if (!p.shots.some((s) => s.planned)) place(shots, assets, brief.assets, studio.clips);
+    if (!again) place(shots, assets, brief.assets, studio.clips);
     return {
       shots,
       brief: { ...brief, assets },
-      style: p.shots.some((s) => s.planned) ? p.style : { ...p.style, accent: ACCENTS[made.accent] },
+      // The look and the music are chosen once. After that they are the person's.
+      style: again ? p.style : { ...p.style, accent: ACCENTS[made.accent], lettering },
+      look: again ? (p.look ?? look) : look,
+      music: again || p.music ? p.music : { mood: made.music.mood, bpm: TEMPO[made.music.mood], prompt: made.music.prompt, clipId: null, volume: 0.5 },
       cover: { ...p.cover, title: p.cover.title ?? (made.title.trim() || null) },
       postText: p.postText ?? (made.post.trim() || null),
       checked: [],
@@ -204,12 +218,12 @@ async function plan(studio: Studio, signal: AbortSignal) {
   });
 }
 
-async function read(line: string, by: MadeVoice, signal: AbortSignal) {
-  if (by !== "mine") return askAi({ task: "voice", line, by }, signal);
+async function read(line: string, by: MadeVoice, lang: string, signal: AbortSignal) {
+  if (by !== "mine") return askAi({ task: "voice", line, by, lang }, signal);
   const mine = myVoice();
   if (!mine) throw new UserError("Your copied voice isn't on this device. Copy it again, or record the line.");
   try {
-    return await askAi({ task: "speak", line, ...mine }, signal);
+    return await askAi({ task: "speak", line, lang, ...mine }, signal);
   } catch (e) {
     if (e instanceof VoiceGone) keepVoice(null);
     throw e;
@@ -220,7 +234,7 @@ async function speak(studio: Studio, shot: Shot, signal: AbortSignal) {
   const project = studio.peek();
   const by = voiceOf(project);
   const line = shot.line.trim();
-  const said = await read(line, by, signal);
+  const said = await read(line, by, project.language, signal);
   const clip = await importVoice(said.audio, said.type, project.id);
   const words = said.words.length
     ? withScriptSpelling(said.words, line)
@@ -263,7 +277,8 @@ async function furnish(studio: Studio, signal: AbortSignal, onProgress: (m: Maki
   const jobs = [
     ...shots.filter((s) => (!fill || fill.has(s.id)) && s.voice?.by !== "me" && needsVoice(s, by)).map((s) => () => speak(studio, s, signal)),
     ...shots
-      .filter((s) => (s.role ? fill?.has(s.id) : !fill) && !s.clipId && !s.picture && s.pictureIdea)
+      // What gets animated needs no stock photo.
+      .filter((s) => (s.role ? fill?.has(s.id) : !fill) && !s.clipId && !s.picture && s.pictureIdea && !s.visual)
       .map((s) => () => draw(studio, s, signal)),
   ];
   const total = jobs.length;
@@ -369,25 +384,6 @@ export function useMaker() {
     ),
     /** Another picture from the same idea. */
     redraw: useCallback((shot: Shot) => run((s, signal) => draw(s, shot, signal)), [run]),
-    /** Change a graphic by asking. */
-    regraphic: useCallback(
-      (shot: Shot, wish: string) =>
-        run(async (s, signal) => {
-          const now = shot.graphic ?? { kind: "none" as const, title: "", items: [], prefix: "", suffix: "" };
-          const made = await askAi({ task: "graphic", line: shot.line.trim().slice(0, 600), wish, now }, signal);
-          const graphic = asGraphic(made.graphic);
-          if (!graphic && made.graphic.kind !== "none") {
-            throw new UserError("That graphic came back empty. Try asking another way.");
-          }
-          s.updateShot(shot.id, (now) => ({
-            graphic,
-            emphasis: made.emphasis.slice(0, 4),
-            // With nothing else to show, the line still stands as a text card.
-            ...(graphic ? {} : { card: !now.clipId }),
-          }));
-        }),
-      [run],
-    ),
   };
 }
 export type Maker = ReturnType<typeof useMaker>;

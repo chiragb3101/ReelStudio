@@ -45,3 +45,7 @@ next-env.d.ts
 
 # clerk configuration (can include secrets)
 /.clerk/
+
+# copied from packages by scripts/assets.mjs
+/public/fonts/
+/public/vision/

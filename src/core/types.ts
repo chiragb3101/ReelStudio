@@ -24,7 +24,7 @@ export interface Captions {
 export const GRAPHICS = ["words", "number", "list", "versus", "chart", "flow"] as const;
 export type GraphicKind = (typeof GRAPHICS)[number];
 
-/** A motion graphic as data. `graphics.ts` decides how it looks and moves; no model writes code. */
+/** A simple motion graphic as data, drawn by `graphics.ts`. What a shot falls back on when it has no written scene. */
 export interface Graphic {
   kind: GraphicKind;
   title: string;
@@ -37,6 +37,68 @@ export interface Graphic {
 
 export const TRANSITIONS = ["cut", "zoom", "wipe", "fade"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
+
+/**
+ * How a take and its animation share the frame. over: drawn around the person. below, above: half the frame
+ * each, named for where the animation is. behind: the person cut out in front of it. corner: the person small
+ * in a corner of it. full: the take alone.
+ */
+export const LAYOUTS = ["full", "over", "below", "above", "behind", "corner"] as const;
+export type Layout = (typeof LAYOUTS)[number];
+
+export const SOUNDS = ["whoosh", "pop", "boom", "ding", "tick", "riser"] as const;
+export type SoundKind = (typeof SOUNDS)[number];
+
+/** A scene written as code by the model. It only ever runs on the sandboxed stage, see `stage.ts`. */
+export interface Art {
+  code: string;
+  /** Sounds under words of the line; an empty word is the start of the shot. */
+  sounds: { word: string; kind: SoundKind }[];
+  /** The scene shows every spoken word itself, so captions would repeat it. */
+  speaks: boolean;
+  /** What it was written for. When these change it no longer fits. */
+  line: string;
+  layout: Layout | "scene";
+}
+
+export const LETTERINGS = ["condensed", "round", "serif"] as const;
+export type Lettering = (typeof LETTERINGS)[number];
+
+/** The art direction every scene of a reel shares. Colours are #rrggbb. */
+export interface Look {
+  /** What ties the scenes together: the recurring picture, texture or gesture. */
+  motif: string;
+  bg: string;
+  alt: string;
+  ink: string;
+  pop: string;
+}
+
+export const MOODS = ["drive", "bright", "calm", "tense", "lofi"] as const;
+export type Mood = (typeof MOODS)[number];
+
+export const ENERGIES = ["low", "mid", "high", "stop"] as const;
+export type Energy = (typeof ENERGIES)[number];
+
+/** Music under the voice: played by the app itself, or a file (made for the reel, or the person's own). */
+export interface Music {
+  mood: Mood;
+  bpm: number;
+  /** What to ask a music model for. */
+  prompt: string;
+  clipId: string | null;
+  /** 0 is silent, 1 is as loud as it gets under a voice. */
+  volume: number;
+  /** Files brought in or made for this reel, whether one plays now or not. */
+  tracks?: string[];
+  off?: boolean;
+  /** A song from Instagram, added by Instagram when the reel is posted. It is never in the file. */
+  song?: { id: string; title: string; artist: string } | null;
+}
+
+/** hinglish: Hindi as people type it, in Latin letters and mixed with English. */
+export const SPOKEN = ["en", "hinglish", "hi"] as const;
+export type Spoken = (typeof SPOKEN)[number];
 
 export const VOICES = ["sarah", "george", "jessica", "brian"] as const;
 export type VoiceName = (typeof VOICES)[number];
@@ -108,6 +170,12 @@ export interface Shot {
   planned?: string;
   /** Where facts came from that the person did not give. */
   sources?: Source[];
+  layout?: Layout;
+  /** What the director wants to see, for whoever writes the scene. */
+  visual?: string;
+  art?: Art | null;
+  /** How big the music is here. stop leaves the voice alone for a moment. */
+  energy?: Energy;
 }
 
 export interface Question {
@@ -153,6 +221,7 @@ export interface Style {
   captionY: number;
   captionScale: number;
   punchIn: boolean;
+  lettering?: Lettering;
 }
 
 export const COVER_LAYOUTS = ["bottom", "top", "split"] as const;
@@ -174,7 +243,7 @@ export interface Project {
   step: Step;
   idea: string;
   tone: Tone;
-  /** Spoken language, ISO 639-1; used when listening for captions. */
+  /** What is spoken and written: ISO 639-1, or "hinglish". */
   language: string;
   shots: Shot[];
   style: Style;
@@ -183,6 +252,10 @@ export interface Project {
   postText: string | null;
   /** Who reads what the person does not say themselves. */
   voice?: MadeVoice;
+  /** Nobody is filmed: every shot is made. */
+  faceless?: boolean;
+  look?: Look;
+  music?: Music | null;
   brief?: Brief;
   /** Steps completed at least once; each earned its sticker. Missing on older reels. */
   wins?: Step[];
@@ -193,7 +266,7 @@ export interface Project {
 /** Stored media: footage, a voice or a picture. */
 export interface Clip {
   id: string;
-  kind?: "video" | "voice" | "picture";
+  kind?: "video" | "voice" | "picture" | "music";
   projectId: string;
   blob: Blob;
   name: string;

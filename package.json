@@ -3,20 +3,27 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "assets": "node scripts/assets.mjs",
+    "predev": "npm run -s assets",
     "dev": "next dev",
+    "prebuild": "npm run -s assets",
     "build": "next build",
     "start": "next start",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "next build && playwright test"
+    "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^6.0.0",
     "@fontsource-variable/red-hat-display": "^6.0.0",
+    "@fontsource/baloo-2": "^6.0.0",
     "@fontsource/barlow-condensed": "^6.0.0",
+    "@fontsource/khand": "^6.0.0",
+    "@fontsource/rozha-one": "^6.0.0",
     "@huggingface/transformers": "^4.3.2",
     "@mediabunny/aac-encoder": "^1.66.8",
+    "@mediapipe/tasks-vision": "^1.5.0",
     "@upstash/ratelimit": "^2.0.8",
     "@upstash/redis": "^1.37.0",
     "idb": "^8.0.4",
