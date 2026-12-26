@@ -1,4 +1,4 @@
-import { findSpeech, spread, tokenize, withScriptSpelling } from "./captions";
+import { findSpeech, snapToSpeech, spread, tokenize, withScriptSpelling } from "./captions";
 import { readAudio } from "./media";
 import type { Captions, Clip, Word } from "./types";
 import type { WhisperReply, WhisperRequest } from "./whisper.worker";
@@ -98,6 +98,20 @@ export async function estimateCaptions(clip: Clip, line: string): Promise<Captio
   return words.length ? { words, source: "estimated", line } : null;
 }
 
+/** Put typed captions on a clip that has none yet. */
+export async function captionByHand(
+  clip: Clip,
+  text: string,
+  trim: { start: number; end: number },
+): Promise<Captions | null> {
+  const { speech } = await clipSound(clip);
+  const inside = speech
+    .map((r) => ({ start: Math.max(r.start, trim.start), end: Math.min(r.end, trim.end) }))
+    .filter((r) => r.end - r.start > 0.1);
+  const words = spread(tokenize(text), inside.length ? inside : [trim]);
+  return words.length ? { words, source: "edited", line: text } : null;
+}
+
 /** Every word actually said in a clip, timed, using a speech model that runs on this device. */
 export async function hearClip(
   clip: Clip,
@@ -111,10 +125,11 @@ export async function hearClip(
   if (onProgress) watchers.add(onProgress);
   try {
     const words = await transcribe(samples.slice(), language, signal);
-    return words
+    const real = words
       .filter((w) => speech.some((r) => w.start < r.end + 0.4 && w.end > r.start - 0.4))
       .map((w) => ({ ...w, end: Math.min(w.end, clip.duration) }))
       .filter((w) => w.end > w.start);
+    return snapToSpeech(real, speech);
   } finally {
     if (onProgress) watchers.delete(onProgress);
   }

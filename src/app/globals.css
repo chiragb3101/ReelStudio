@@ -14,3 +14,112 @@
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   --radius-sm: 6px;
 }
+
+@layer base {
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    min-height: 100dvh;
+  }
+  button:not(:disabled),
+  select,
+  summary,
+  input[type="range"] {
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.52;
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 3px solid #1861bb;
+    outline-offset: 2px;
+  }
+  dialog::backdrop {
+    background: #12171999;
+  }
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+  ::selection {
+    background: var(--color-signal);
+    color: var(--color-ink);
+  }
+  @media (max-width: 767px) {
+    input,
+    textarea,
+    select {
+      font-size: max(16px, 1em);
+    }
+    html {
+      scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom));
+    }
+  }
+}
+@layer components {
+  .control {
+    @apply inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-sm border border-transparent px-4 text-sm font-bold;
+    transition:
+      background-color 160ms,
+      transform 160ms;
+  }
+  .control.lg {
+    @apply min-h-13 px-6 text-base;
+  }
+  .control.primary {
+    @apply bg-signal text-ink;
+  }
+  .control.secondary {
+    @apply border-rule bg-white text-ink;
+  }
+  .control.danger {
+    @apply bg-rec text-white;
+  }
+  .control.icon-button {
+    width: 44px;
+    padding: 0;
+  }
+  .control:hover:enabled {
+    box-shadow: inset 0 0 0 100px #53606616;
+  }
+  .control:active:enabled {
+    transform: translateY(1px);
+  }
+  .line-tab {
+    @apply inline-grid h-9 w-11 shrink-0 place-items-center rounded-r-sm font-display text-xl leading-none font-bold text-soft;
+    transition:
+      transform 160ms,
+      background 160ms;
+  }
+  .line-tab.current {
+    @apply bg-signal text-ink;
+    transform: translateX(-3px);
+  }
+  .spinner {
+    @apply size-4 animate-spin rounded-full border-2 border-current border-r-transparent;
+  }
+  .action-bar {
+    @apply mt-5 flex flex-wrap items-center justify-between gap-2;
+  }
+  @media (max-width: 767px) {
+    .action-bar {
+      position: fixed;
+      inset: auto 0 0;
+      z-index: 10;
+      background: white;
+      border-top: 1px solid var(--color-rule);
+      padding: 12px max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom))
+        max(16px, env(safe-area-inset-left));
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

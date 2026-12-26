@@ -65,12 +65,48 @@ export function alignTokens(a: readonly string[], b: readonly string[]): number[
   return match;
 }
 
+/** Speech models hear "under charge" or "here is" where the script has one word. */
+function joinSplitWords(heard: readonly Word[], tokens: readonly string[]): Word[] {
+  const script = tokens.map(normal);
+  const best = (text: string) => Math.max(0, ...script.map((t) => similarity(normal(text), t)));
+  const out: Word[] = [];
+  for (let i = 0; i < heard.length; i++) {
+    const a = heard[i];
+    const b = heard[i + 1];
+    if (b) {
+      const joined = a.text + b.text;
+      const score = best(joined);
+      if (score >= 0.8 && score > best(a.text) && score > best(b.text)) {
+        out.push({ text: joined, start: a.start, end: b.end });
+        i++;
+        continue;
+      }
+    }
+    out.push({ ...a });
+  }
+  return out;
+}
+
+/** Speech models report the first word after a pause late. Pull it back to where the sound begins. */
+export function snapToSpeech(
+  words: readonly Word[],
+  speech: ReadonlyArray<{ start: number; end: number }>,
+): Word[] {
+  return words.map((w, i) => {
+    const before = words[i - 1]?.end ?? -Infinity;
+    const region = speech.find((r) => r.start <= w.start && w.start - r.start < 0.5);
+    return region && before <= region.start + 0.1 ? { ...w, start: Math.max(before, region.start) } : { ...w };
+  });
+}
+
 /**
  * Captions must show what was actually said, spelled the way the creator wrote it.
  * Words that match the script take its spelling and punctuation; ad-libs stay as heard.
  */
-export function withScriptSpelling(heard: readonly Word[], script: string): Word[] {
-  const tokens = tokenize(script);
+export function withScriptSpelling(raw: readonly Word[], script: string): Word[] {
+  // Drop dashes left hanging after a word; they read as clutter on screen.
+  const tokens = tokenize(script).map((t) => t.split(" ")[0]);
+  const heard = joinSplitWords(raw, tokens);
   const match = alignTokens(
     heard.map((w) => w.text),
     tokens,

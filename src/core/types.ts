@@ -11,8 +11,8 @@ export interface Word {
   end: number;
 }
 
-/** heard: transcribed from the audio. estimated: spread over detected speech. */
-export type CaptionSource = "heard" | "estimated";
+/** heard: from the audio. estimated: spread over detected speech. edited: corrected by hand. */
+export type CaptionSource = "heard" | "estimated" | "edited";
 
 export interface Captions {
   words: Word[];
@@ -59,7 +59,8 @@ export interface Cover {
   shotId: string | null;
   /** Seconds into the clip. */
   time: number;
-  title: string;
+  /** Null until the person writes one; the opening line stands in. */
+  title: string | null;
   layout: CoverLayout;
 }
 
@@ -75,7 +76,8 @@ export interface Project {
   shots: Shot[];
   style: Style;
   cover: Cover;
-  postText: string;
+  /** Null until the person writes some; the script stands in. */
+  postText: string | null;
 }
 
 export interface Clip {

@@ -1,6 +1,6 @@
 import { paginate, type CaptionPage } from "./captions";
 import type { Segment } from "./timeline";
-import { FPS, FRAME_H, FRAME_W, type Cover, type Style } from "./types";
+import { FPS, FRAME_H, FRAME_W, type CoverLayout, type Style } from "./types";
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -219,7 +219,7 @@ export function drawFrame(
 export function drawCover(
   ctx: Ctx,
   picture: Picture | null,
-  cover: Cover,
+  cover: { title: string; layout: CoverLayout },
   shot: { framing: "fill" | "fit"; focus: number },
   accent: string,
 ): void {

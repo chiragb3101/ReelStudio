@@ -42,8 +42,8 @@ export function newProject(): Project {
       captionScale: 1,
       punchIn: true,
     },
-    cover: { shotId: null, time: 0, title: "", layout: "bottom" },
-    postText: "",
+    cover: { shotId: null, time: 0, title: null, layout: "bottom" },
+    postText: null,
   };
 }
 
@@ -52,6 +52,25 @@ export function projectTitle(p: Project): string {
   const text = first.trim().replace(/\s+/g, " ");
   if (!text) return "Untitled reel";
   return text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text;
+}
+
+/** The opening line, short enough to read on a cover. */
+export function coverTitle(p: Project): string {
+  if (p.cover.title !== null) return p.cover.title;
+  const hook = (p.shots.find((s) => s.line.trim())?.line ?? "").trim();
+  const words = hook.split(/\s+/);
+  if (words.length <= 9) return hook.replace(/[.,;:]$/, "");
+  const clause = hook.split(/[,;:—.!?]/)[0].trim();
+  return countWords(clause) >= 3 && countWords(clause) <= 9 ? clause : words.slice(0, 8).join(" ");
+}
+
+/** Post text to start from: the person's own script. */
+export function postText(p: Project): string {
+  if (p.postText !== null) return p.postText;
+  return p.shots
+    .map((s) => s.line.trim())
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 const WORDS_PER_SECOND = 2.6;
@@ -78,17 +97,9 @@ export function splitIntoLines(text: string): string[] {
   const only = rows[0];
   if (!only) return [];
 
-  const sentences = only.match(/[^.!?।]+(?:[.!?।]+(?=\s|$)["')\]]*|$)|[.!?।]+\S*/gu) ?? [only];
-  const merged: string[] = [];
-  let joinNext = "";
-  for (const s of sentences) {
-    const piece = joinNext + s;
-    joinNext = "";
-    if (piece.trim()) merged.push(piece.trim());
-  }
-
+  const sentences = only.split(/(?<=[.!?।]["')\]”’]*)\s+/u);
   const shots: string[] = [];
-  for (const sentence of merged) {
+  for (const sentence of sentences) {
     const last = shots[shots.length - 1];
     // The first sentence is the hook, so it always gets its own shot.
     if (last && shots.length > 1 && countWords(last) + countWords(sentence) <= 22) {

@@ -64,7 +64,7 @@ export function useStudio(): Studio {
 }
 
 function isBlank(p: Project): boolean {
-  return !p.idea.trim() && !p.postText.trim() && p.shots.every((s) => !s.line.trim() && !s.clipId);
+  return !p.idea.trim() && !p.postText?.trim() && p.shots.every((s) => !s.line.trim() && !s.clipId);
 }
 
 function remember(id: string) {
@@ -84,6 +84,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const latest = useRef(project);
   const clipsRef = useRef(clips);
   const saved = useRef<Project | null>(null);
+  const clipWrites = useRef(0);
+  /** Footage that only exists in this tab; saving the edit again does not fix that. */
+  const clipLost = useRef(false);
 
   const putClips = useCallback((next: ReadonlyMap<string, Clip>) => {
     clipsRef.current = next;
@@ -95,20 +98,30 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProject(next);
   }, []);
 
+  const settle = useCallback(() => {
+    const p = latest.current;
+    if (clipWrites.current === 0 && (saved.current === p || isBlank(p))) {
+      setSaveState((s) => (s === "failed" ? s : "saved"));
+    }
+  }, []);
+
   const flush = useCallback(async () => {
     const p = latest.current;
-    if (saved.current === p || isBlank(p)) return;
-    setSaveState("saving");
+    if (saved.current === p || isBlank(p)) {
+      settle();
+      return;
+    }
     try {
       await db.saveProject(p);
       saved.current = p;
       remember(p.id);
-      if (latest.current === p) setSaveState("saved");
+      setSaveState((s) => (s === "failed" && clipLost.current ? s : "saving"));
+      settle();
     } catch (e) {
       console.error(e);
       setSaveState("failed");
     }
-  }, []);
+  }, [settle]);
 
   const show = useCallback(
     async (p: Project) => {
@@ -168,6 +181,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const p = latest.current;
       const change = typeof patch === "function" ? patch(p) : patch;
       commit({ ...p, ...change, updatedAt: Date.now() });
+      // Say "saving" from the first keystroke, so "saved" is never shown over unsaved work.
+      setSaveState((s) => (s === "failed" ? s : "saving"));
     },
     [commit],
   );
@@ -184,19 +199,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const setStep = useCallback((step: Step) => update({ step }), [update]);
 
-  const store = useCallback(
+  const persistClip = useCallback(
     async (clip: Clip) => {
-      putClips(new Map(clipsRef.current).set(clip.id, clip));
+      clipWrites.current++;
       try {
         // Ask the browser not to evict footage under storage pressure.
         void navigator.storage?.persist?.().catch(() => undefined);
         await db.saveClip(clip);
       } catch (e) {
         console.error(e);
+        clipLost.current = true;
         setSaveState("failed");
       }
+      clipWrites.current--;
+      settle();
     },
-    [putClips],
+    [settle],
   );
 
   const forgetUnused = useCallback(() => {
@@ -221,7 +239,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const trim = trimToSpeech(sound.speech, clip.duration);
       const captions = await estimateCaptions(clip, line);
       if (latest.current.id !== projectId) return;
-      await store(clip);
+      // Reference the clip before awaiting anything, or another shot's cleanup would drop it.
+      putClips(new Map(clipsRef.current).set(clip.id, clip));
       updateShot(shotId, {
         clipId: clip.id,
         trimStart: trim.start,
@@ -232,8 +251,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         captions,
       });
       forgetUnused();
+      await persistClip(clip);
     },
-    [store, updateShot, forgetUnused],
+    [persistClip, putClips, updateShot, forgetUnused],
   );
 
   const removeClip = useCallback<Studio["removeClip"]>(
@@ -249,10 +269,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const projectId = latest.current.id;
       const clip = await importClip(file, { projectId, name, recorded });
       const { speech } = await clipSound(clip);
-      const heard = await hearClip(clip, latest.current.language, signal, onProgress);
+      const heard = await hearClip(clip, latest.current.language, signal, onProgress).catch(
+        (e: unknown) => {
+          if (signal.aborted) throw e;
+          console.error(e);
+          throw new UserError(
+            "We couldn't listen to that video. Check your connection and try again, or add one video per line above.",
+          );
+        },
+      );
       signal.throwIfAborted();
       if (latest.current.id !== projectId) return 0;
-      await store(clip);
+      putClips(new Map(clipsRef.current).set(clip.id, clip));
 
       const { shots } = latest.current;
       const cuts = cutOneTake(heard, shots.map((s) => s.line), clip.duration);
@@ -268,6 +296,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const written = shots.filter((s) => s.line.trim() || s.clipId);
         update({ shots: [...written, shot] });
         forgetUnused();
+        await persistClip(clip);
         return 0;
       }
       update({
@@ -291,9 +320,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }),
       });
       forgetUnused();
+      await persistClip(clip);
       return cuts.length;
     },
-    [store, update, forgetUnused],
+    [persistClip, putClips, update, forgetUnused],
   );
 
   const openProject = useCallback<Studio["openProject"]>(

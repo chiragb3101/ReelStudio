@@ -1,1 +1,45 @@
-{"name":"reel-studio","version":"1.0.0","private":true,"scripts":{"dev":"next dev","build":"next build","start":"next start","lint":"eslint . --max-warnings 0","typecheck":"tsc --noEmit","test":"vitest run","test:e2e":"playwright test"},"dependencies":{"@fontsource-variable/dm-sans":"^6.0.0","@fontsource/barlow-condensed":"^6.0.0","@fontsource/ibm-plex-mono":"^6.0.0","@huggingface/transformers":"^4.3.2","@mediabunny/aac-encoder":"^1.66.8","@upstash/ratelimit":"^2.0.8","@upstash/redis":"^1.37.0","idb":"^8.0.4","mediabunny":"^1.66.8","next":"16.5.3","react":"19.2.4","react-dom":"19.2.4","zod":"^4.6.7"},"devDependencies":{"@playwright/test":"^1.66.1","@tailwindcss/postcss":"^4","@types/node":"^22","@types/react":"^19","@types/react-dom":"^19","eslint":"^9","eslint-config-next":"16.5.3","fake-indexeddb":"^6","tailwindcss":"^4","typescript":"^5","vitest":"^5.1.2"}}
+{
+  "name": "reel-studio",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "next build && playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.0",
+    "@fontsource/barlow-condensed": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@huggingface/transformers": "^4.3.2",
+    "@mediabunny/aac-encoder": "^1.66.8",
+    "@upstash/ratelimit": "^2.0.8",
+    "@upstash/redis": "^1.37.0",
+    "idb": "^8.0.4",
+    "mediabunny": "^1.66.8",
+    "next": "16.5.3",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.5.3",
+    "fake-indexeddb": "^6",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
