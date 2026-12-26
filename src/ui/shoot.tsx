@@ -16,10 +16,12 @@ import {
   Icon,
   IconButton,
   Notice,
+  PasteHint,
   Poster,
   Row,
   StepHead,
   useErrorText,
+  usePastedFiles,
   type IconName,
 } from "./kit";
 import { Camera } from "./camera";
@@ -187,7 +189,10 @@ function Brief({ shot }: { shot: Shot }) {
         shot.role === "asset" && (
           <p className="flex items-center gap-3 pr-8 text-lg font-semibold">
             <Icon name="picture" size={26} className="shrink-0" />
-            {asset?.name ?? "Something to show"}
+            <span>
+              {asset?.name ?? "Something to show"}
+              <PasteHint lead="Paste" />
+            </span>
           </p>
         )
       )}
@@ -305,6 +310,25 @@ export function ShootStep() {
       if (next) select((now) => (now === id ? next.id : now));
     });
   }
+  const refuse = (why: string) => active && setJobs((j) => ({ ...j, [active.id]: why }));
+  /** Files dropped or pasted on the page: something to show where that is asked for, otherwise takes. */
+  function take(files: File[]) {
+    if (!active || !files.length || jobs[active.id] === "busy") return;
+    if (active.role === "asset" && !active.clipId && !active.picture) return void show(active, files[0]);
+    if (files.some((f) => f.type.startsWith("image/"))) {
+      return void refuse(
+        active.role === "asset"
+          ? "This shot already has something to show. To swap it, open More options."
+          : "Pictures go in a shot that shows something of yours. This one takes a video.",
+      );
+    }
+    upload(active.id, files);
+  }
+  // What is already there is only replaced from the menu, never by a stray paste.
+  usePastedFiles(
+    (files) => (active?.clipId ? refuse("This shot already has a video. To swap it, open More options.") : take(files)),
+    !!active && !maker.making,
+  );
   if (!active) return null;
   if (maker.making) return <Working making={maker.making} stop={maker.stop} />;
   const n = list.indexOf(active) + 1;
@@ -335,7 +359,7 @@ export function ShootStep() {
       onDrop={(e) => {
         e.preventDefault();
         setDrag(false);
-        upload(active.id, Array.from(e.dataTransfer.files));
+        take(Array.from(e.dataTransfer.files));
       }}
     >
       <input

@@ -1,7 +1,7 @@
 {
   "name": "reel-studio-desktop",
   "productName": "ReelStudio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Make a reel in minutes, with yourself in it.",
   "author": "ReelStudio",
   "private": true,

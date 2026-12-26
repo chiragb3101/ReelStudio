@@ -172,6 +172,16 @@ async function choose(page: Page, name: string, path: string) {
   await chooser.setFiles(path);
 }
 
+/** Copies a picture like a screenshot tool does, and presses the keys. */
+async function paste(page: Page, path: string) {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write", "camera", "microphone"]);
+  await page.evaluate(async (data) => {
+    const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  }, readFileSync(path).toString("base64"));
+  await page.keyboard.press("ControlOrMeta+v");
+}
+
 async function sayIt(page: Page) {
   await page.getByRole("button", { name: "Say it", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Say it" });
@@ -201,11 +211,12 @@ test("an idea, a screenshot and a few takes become a finished reel", async ({ pa
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Screenshot of your app" })).toBeVisible();
-  await choose(page, "Add a picture or recording", "e2e/fixtures/screenshot.png");
-  await expect(page.getByText("screenshot.png")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Add a picture or recording/ })).toBeVisible();
+  await paste(page, "e2e/fixtures/screenshot.png");
+  await expect(page.getByText("Pasted screenshot.png")).toBeVisible();
   await expect(page.getByText("Saved on this device")).toBeAttached();
   await page.reload();
-  await expect(page.getByText("screenshot.png")).toBeVisible();
+  await expect(page.getByText("Pasted screenshot.png")).toBeVisible();
   await page.getByRole("button", { name: "Write a draft" }).click();
 
   // A draft made of their answers, that says where its facts come from.
@@ -233,6 +244,8 @@ test("an idea, a screenshot and a few takes become a finished reel", async ({ pa
 
   // Film: a close-up, their screenshot with their voice, a graphic with their voice, a walk.
   await expect(page.getByText("Close-up")).toBeVisible();
+  await paste(page, "e2e/fixtures/screenshot.png");
+  await expect(page.getByText(/This one takes a video/)).toBeVisible();
   await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
   await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: /^Shot 2,/ }).click();
@@ -268,6 +281,20 @@ test("an idea, a screenshot and a few takes become a finished reel", async ({ pa
   expect(Number(streams[0].duration)).toBeGreaterThan(5);
   expect(volume(path)).toBeGreaterThan(-45);
   expect(problems).toEqual([]);
+});
+
+test("a screenshot is pasted into the shot that waits for one", async ({ page }) => {
+  await standIn(page);
+  await draft(page);
+  await approve(page);
+  await page.getByRole("button", { name: /^Shot 2,/ }).click();
+  await expect(page.getByRole("button", { name: "Add it", exact: true })).toBeVisible();
+  await paste(page, "e2e/fixtures/screenshot.png");
+  await expect(page.getByRole("button", { name: "Say it", exact: true })).toBeVisible();
+  // Pasting again does not replace what is there.
+  await paste(page, "e2e/fixtures/screenshot.png");
+  await expect(page.getByText(/already has something to show/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Say it", exact: true })).toBeVisible();
 });
 
 test("someone who will not film can have it filled, revoiced and filmed over later", async ({ page }) => {

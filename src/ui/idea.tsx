@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { SPOKEN, TONES, type Asset, type Brief, type Question, type Spoken, type Tone } from "@/core/types";
 import type { Making } from "@/state/maker";
 import { useStudio } from "@/state/studio";
-import { ActionBar, Button, Dialog, Icon, IconButton, Notice, Poster, Row, Segmented, StepHead, useBackGuard, useErrorText } from "./kit";
+import { ActionBar, Button, Dialog, Icon, IconButton, Notice, PasteHint, Poster, Row, Segmented, StepHead, useBackGuard, useErrorText, usePastedFiles } from "./kit";
 
 const TONE_NAMES: Record<Tone, string> = {
   direct: "Straight to it",
@@ -48,7 +48,7 @@ export function Idea({
       />
       <div className="mt-4 grid gap-2">
         <Segmented
-          label="Language"
+          label="Language of the video"
           value={language}
           options={SPOKEN.map((value: string) => ({ value, label: SPOKEN_NAMES[value as Spoken] }))}
           onChange={(next) => update({ language: next })}
@@ -144,6 +144,8 @@ export function AssetPicker({ asset, primary = false }: { asset: Asset; primary?
       setError(errorText(e));
     }
   }
+  const free = !clip && !importing;
+  usePastedFiles(([file]) => void add(file), free);
   return (
     <>
       <input
@@ -175,10 +177,17 @@ export function AssetPicker({ asset, primary = false }: { asset: Asset; primary?
           type="button"
           disabled={importing}
           onClick={() => input.current?.click()}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const file = e.dataTransfer.files[0];
+            if (file && free) void add(file);
+          }}
           className={`grid min-h-56 w-full place-content-center justify-items-center gap-3 rounded-3xl p-6 font-semibold ${primary ? "bg-butter" : "bg-mist"}`}
         >
           {importing ? <span className="spinner" /> : <Icon name="upload" size={26} />}
           {importing ? "Adding…" : "Add a picture or recording"}
+          {!importing && <PasteHint lead="or paste" />}
         </button>
       )}
       {error && <Notice tone="error">{error}</Notice>}
