@@ -131,6 +131,38 @@ export function guardBack(): boolean {
   return !!top;
 }
 
+const isMac = () => /Mac|iPhone|iPad/.test(navigator.userAgent);
+/** The keys that paste, shown only to people with a mouse, who are likely to have them. */
+export function PasteHint({ lead }: { lead: "Paste" | "or paste" }) {
+  return (
+    <span className="hidden text-sm font-normal text-umber pointer-fine:block">
+      {lead} it with {isMac() ? "⌘V" : "Ctrl+V"}
+    </span>
+  );
+}
+
+/** Takes files that are pasted anywhere on the page: a screenshot, or a picture or video copied in the Finder. */
+export function usePastedFiles(onFiles: (files: File[]) => void, on = true) {
+  const latest = useRef(onFiles);
+  useEffect(() => {
+    latest.current = onFiles;
+  });
+  useEffect(() => {
+    if (!on) return;
+    const paste = (e: ClipboardEvent) => {
+      const files = Array.from(e.clipboardData?.files ?? []).filter((f) => /^(image|video)\//.test(f.type));
+      // Text copied from a document can bring a picture of itself along; in a field, the text is what was meant.
+      const typing = e.target instanceof Element && e.target.closest("input, textarea") && e.clipboardData?.getData("text/plain");
+      if (!files.length || typing || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      // The clipboard calls every screenshot the same.
+      latest.current(files.map((f) => (f.name === "image.png" ? new File([f], "Pasted screenshot.png", { type: f.type }) : f)));
+    };
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  }, [on]);
+}
+
 type ContentProps = { children?: ReactNode };
 
 /** A step's name, and at most one small fact beside it. */

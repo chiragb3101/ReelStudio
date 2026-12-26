@@ -15,6 +15,7 @@ ReelStudio helps a person make a reel in minutes, with them in it: questions and
 - A fact the AI added carries its source. Links come only from pages the server really found, never from the model's text.
 - A voice is copied only after the server heard the consent and that day's words. Only signed voice ids are ever used.
 - Never show canned text as AI output.
+- The app talks English. The chosen language is the language of the video: its lines, on-screen words, cover and post text. Questions, replies, directions and reviews stay in English (`inLanguage` in `src/server/prompts.ts`).
 - Animations (`Shot.art`) are code a model wrote, steered by strangers, so treat it as hostile: it runs only in `public/stage.js`, in a worker inside the sandboxed frame of `src/core/stage.ts` with no origin and no network. Never on the server, never in the page, never with `allow-same-origin`. The e2e test "written code cannot reach…" must keep passing. `Graphic` data is what is drawn when there is no AI.
 - What `public/stage.js` offers a scene and what `src/server/scene-prompt.ts` tells the model must match. Scenes that exist in people's reels keep calling the old names.
 - Where an animation goes is `Shot.layout`; ask `placeOf` in `src/core/timeline.ts`. Captions, Instagram's buttons and the person each have their place in `src/core/safe.ts`; the prompt and the drawing both read it.
