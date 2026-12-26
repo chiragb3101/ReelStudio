@@ -1,6 +1,6 @@
 import type { Word } from "./types";
 
-const normal = (w: string) =>
+export const normal = (w: string) =>
   w.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 
 export function tokenize(text: string): string[] {

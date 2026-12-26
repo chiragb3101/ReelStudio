@@ -10,6 +10,7 @@ import {
   Output,
 } from "mediabunny";
 import { newId } from "./project";
+import type { Picture } from "./draw";
 import type { Clip } from "./types";
 
 /** An error whose message is written for the person using the app. */
@@ -127,6 +128,54 @@ export async function grabFrame(
     const sink = new CanvasSink(track, width ? { width } : {});
     const found = await sink.getCanvas(Math.max(first, time));
     return found?.canvas ?? null;
+  } finally {
+    input.dispose();
+  }
+}
+
+const pictures = new WeakMap<Clip, Promise<Picture | null>>();
+
+/** A stored picture, decoded once. Null if this browser cannot read it: the scene still works without. */
+export function openPicture(clip: Clip): Promise<Picture | null> {
+  let found = pictures.get(clip);
+  if (!found) {
+    found = createImageBitmap(clip.blob).then(
+      (image) => ({ image, width: image.width, height: image.height }),
+      (e: unknown) => {
+        console.error(e);
+        return null;
+      },
+    );
+    pictures.set(clip, found);
+  }
+  return found;
+}
+
+const fromBase64 = (data: string, type: string) =>
+  new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type });
+
+/** Keep a picture the app made. */
+export async function importPicture(data: string, type: string, projectId: string): Promise<Clip> {
+  const blob = fromBase64(data, type);
+  const image = await createImageBitmap(blob).catch(() => {
+    throw new UserError("The picture came back broken. Try again.");
+  });
+  const { width, height } = image;
+  image.close();
+  return { id: newId(), kind: "picture", projectId, blob, name: "Picture", duration: 0, width, height, hasAudio: false, poster: blob };
+}
+
+/** Keep a voice the app made. */
+export async function importVoice(data: string, type: string, projectId: string): Promise<Clip> {
+  const blob = fromBase64(data, type);
+  const input = openInput(blob);
+  try {
+    const duration = await input.computeDuration();
+    if (!(duration > 0.1)) throw new Error("no sound");
+    return { id: newId(), kind: "voice", projectId, blob, name: "Voice", duration, width: 0, height: 0, hasAudio: true, poster: null };
+  } catch (e) {
+    console.error(e);
+    throw new UserError("The voice came back broken. Try again.");
   } finally {
     input.dispose();
   }

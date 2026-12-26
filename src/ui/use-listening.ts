@@ -54,7 +54,7 @@ export function useListening() {
         const jobs: Shot[] = [];
         for (const s of peek().shots) {
           const clip = s.clipId ? clips.get(s.clipId) : undefined;
-          if (clip && which(s) && (await clipSound(clip)).speech.length) jobs.push(s);
+          if (clip && !s.voiceOver && which(s) && (await clipSound(clip)).speech.length) jobs.push(s);
         }
         for (const [done, shot] of jobs.entries()) {
           const clip = shot.clipId ? clips.get(shot.clipId) : undefined;

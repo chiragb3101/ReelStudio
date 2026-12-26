@@ -1,11 +1,20 @@
-import { aiRequest, aiResults } from "@/core/ai-contract";
-import { checkLimits } from "@/server/limits";
-import { buildPrompt, resultSchema } from "@/server/prompts";
+import { aiRequest, type AiRequest } from "@/core/ai-contract";
+import { CENTS, checkLimits } from "@/server/limits";
+import { answer, wrote } from "@/server/openrouter";
+import { readUpTo } from "@/server/read";
 
 export const maxDuration = 60;
 
-const DEFAULT_MODEL = "anthropic/claude-sonnet-5.6";
 const MAX_BODY = 20_000;
+
+const FAILED: Record<AiRequest["task"], string> = {
+  reel: "The reel couldn't be written this time. Nothing was lost. Try again in a minute.",
+  graphic: "That graphic couldn't be made. Try again, or change it by hand.",
+  rewrite: "The line couldn't be rewritten. Try again, or change it yourself.",
+  post: "The post text couldn't be written. Try again, or write it yourself.",
+  voice: "The voice couldn't be made. Try again in a minute.",
+  picture: "The picture couldn't be made. Try again in a minute.",
+};
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 
@@ -26,29 +35,8 @@ function sameSite(request: Request): boolean {
   }
 }
 
-/** The body as text, or null once it passes the limit, without reading the rest. */
-async function readUpTo(request: Request, limit: number): Promise<string | null> {
-  if (Number(request.headers.get("content-length")) > limit) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const decoder = new TextDecoder();
-  let text = "";
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      return null;
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-}
-
 export async function POST(request: Request) {
-  const key = process.env.OPENROUTER_API_KEY;
-  if (!key) return fail(503, "The writing assistant isn't available here. You can write it yourself.");
+  if (!process.env.OPENROUTER_API_KEY) return fail(503, "AI isn't switched on here. You can write and film it yourself.");
   if (!sameSite(request)) return fail(403, "This only works from inside ReelStudio.");
 
   const raw = await readUpTo(request, MAX_BODY);
@@ -61,6 +49,10 @@ export async function POST(request: Request) {
   }
   const parsed = aiRequest.safeParse(json);
   if (!parsed.success) return fail(400, "Write a little more first, or shorten very long lines.");
+  const { data } = parsed;
+  if (data.task === "picture" && !wrote(data.prompt, data.sig)) {
+    return fail(403, "That picture can't be made any more. Make the reel again to get new ones.");
+  }
 
   // The hosting proxy sets this; the first entry is the visitor.
   const visitor =
@@ -69,54 +61,25 @@ export async function POST(request: Request) {
     "unknown";
   let verdict;
   try {
-    verdict = await checkLimits(visitor);
+    verdict = await checkLimits(visitor, CENTS[data.task]);
   } catch (e) {
     // Fail closed: a broken limiter must not mean unlimited spending.
     console.error("rate limiter failed", e);
-    return fail(503, "The writing assistant is unavailable right now. You can write it yourself.");
+    return fail(503, "AI is unavailable right now. You can write and film it yourself.");
   }
   if (verdict === "visitor") {
-    return fail(429, "You've used the writing assistant a lot this hour. Try again later, or keep writing yourself.");
+    return fail(429, "You've made a lot this hour. Try again later. Everything you have still works.");
   }
   if (verdict === "everyone") {
-    return fail(429, "The writing assistant has reached today's limit. Everything else still works.");
+    return fail(429, "AI has reached today's limit here. Everything you have still works.");
   }
 
-  const { system, user } = buildPrompt(parsed.data);
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL || DEFAULT_MODEL,
-        max_tokens: 2000,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        response_format: {
-          type: "json_schema",
-          json_schema: { name: parsed.data.task, strict: true, schema: resultSchema(parsed.data.task) },
-        },
-        provider: { require_parameters: true },
-      }),
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(50_000)]),
-    });
-    if (!response.ok) {
-      console.error("openrouter", response.status, (await response.text()).slice(0, 500));
-      return fail(502, "The writing assistant is unavailable right now. Try again in a minute, or write it yourself.");
-    }
-    const reply = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-    const result = aiResults[parsed.data.task].safeParse(
-      JSON.parse(reply.choices?.[0]?.message?.content ?? "null"),
-    );
-    if (!result.success) {
-      console.error("openrouter reply did not match", result.error.message);
-      return fail(502, "The writing assistant gave an unusable answer. Try again.");
-    }
-    return Response.json({ result: result.data });
+    // Finish inside maxDuration, so the person gets a sentence and not a gateway error.
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(55_000)]);
+    return Response.json({ result: await answer(data, signal) });
   } catch (e) {
-    console.error("openrouter", e);
-    return fail(502, "The writing assistant took too long. Try again, or write it yourself.");
+    console.error(e);
+    return fail(502, FAILED[data.task]);
   }
 }

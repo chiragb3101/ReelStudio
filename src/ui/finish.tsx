@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { askAi } from "@/core/ai";
-import { drawCover, loadFonts, type Picture } from "@/core/draw";
+import { drawCover, type Picture } from "@/core/draw";
 import { exportReel, type ExportResult } from "@/core/export";
-import { grabFrame } from "@/core/media";
+import { grabFrame, openPicture } from "@/core/media";
+import { loadFonts } from "@/core/paint";
 import { coverTitle, postText, projectTitle } from "@/core/project";
 import { segmentAt, type Segment } from "@/core/timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, type CoverLayout, type Project } from "@/core/types";
@@ -175,23 +176,23 @@ function CoverEditor() {
       : (chosen?.sourceStart ?? 0) + Math.min(1, (chosen?.frames ?? 0) / FPS / 2);
   const frame = chosen ? chosen.startFrame + Math.round((time - chosen.sourceStart) * FPS) : 0;
   const clip = chosen?.shot.clipId ? clips.get(chosen.shot.clipId) : undefined;
-  const wanted = `${clip?.id ?? "card"}:${time.toFixed(2)}`;
+  const still = !clip && chosen?.shot.picture ? clips.get(chosen.shot.picture) : undefined;
+  const wanted = clip ? `${clip.id}:${time.toFixed(2)}` : (still?.id ?? "card");
 
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
       void (async () => {
         const image = clip ? await grabFrame(clip.blob, time).catch(() => null) : null;
-        if (live) {
-          setPicture({ key: wanted, pic: image && { image, width: image.width, height: image.height } });
-        }
+        const pic = still ? await openPicture(still) : image && { image, width: image.width, height: image.height };
+        if (live) setPicture({ key: wanted, pic });
       })();
     }, 60);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [clip, time, wanted]);
+  }, [clip, still, time, wanted]);
 
   useEffect(() => {
     let live = true;
@@ -283,7 +284,7 @@ function CoverEditor() {
 }
 
 function PostEditor() {
-  const { project, ai, update, peek } = useStudio();
+  const { project, ai, update, isOpen } = useStudio();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const [busy, setBusy] = useState(false);
@@ -301,7 +302,7 @@ function PostEditor() {
     setNote(null);
     try {
       const { text: written } = await askAi({ task: "post", script, tone: project.tone }, control.signal);
-      if (control.signal.aborted || peek().id !== project.id) return;
+      if (control.signal.aborted || !isOpen(project.id)) return;
       setBefore({ text: project.postText });
       update({ postText: written });
     } catch (e) {

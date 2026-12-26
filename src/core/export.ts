@@ -9,8 +9,9 @@ import {
   Quality,
   VideoSampleSink,
 } from "mediabunny";
-import { drawFrame, loadFonts, type Picture } from "./draw";
-import { openInput, readAudio, UserError } from "./media";
+import { drawFrame, type Picture } from "./draw";
+import { openInput, openPicture, readAudio, UserError } from "./media";
+import { loadFonts } from "./paint";
 import { buildTimeline, type Segment } from "./timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, SAMPLE_RATE, type Clip, type Project } from "./types";
 
@@ -46,12 +47,14 @@ export async function exportProblem(): Promise<string | null> {
 }
 
 /** Sound for one segment, exactly as long as its picture, with the clicks at cuts faded out. */
-export async function segmentAudio(segment: Segment, clip: Clip | undefined): Promise<AudioBuffer> {
+export async function segmentAudio(segment: Segment, clips: ReadonlyMap<string, Clip>): Promise<AudioBuffer> {
   const length = segment.frames * SAMPLES_PER_FRAME;
-  if (segment.kind === "card" || !clip?.hasAudio) {
+  const { sound } = segment;
+  const clip = sound && clips.get(sound.clipId);
+  if (!clip?.hasAudio) {
     return new AudioBuffer({ numberOfChannels: 2, length, sampleRate: SAMPLE_RATE });
   }
-  const buffer = await readAudio(clip.blob, segment.sourceStart, length, SAMPLE_RATE, 2);
+  const buffer = await readAudio(clip.blob, sound?.start ?? 0, length, SAMPLE_RATE, 2);
   const fade = Math.min(480, Math.floor(length / 4));
   for (let c = 0; c < buffer.numberOfChannels; c++) {
     const data = buffer.getChannelData(c);
@@ -73,7 +76,7 @@ export async function exportReel(options: {
   const problem = await exportProblem();
   if (problem) throw new UserError(problem);
   const timeline = buildTimeline(project, clips);
-  if (timeline.frames === 0) throw new UserError("Add at least one clip before exporting.");
+  if (timeline.frames === 0) throw new UserError("Add at least one shot before exporting.");
   if (timeline.seconds > MAX_REEL_SECONDS) {
     throw new UserError("Reels can be up to 3 minutes. Trim or remove a shot, then export again.");
   }
@@ -105,7 +108,7 @@ export async function exportReel(options: {
     for (const segment of timeline.segments) {
       signal.throwIfAborted();
       const clip = segment.shot.clipId ? clips.get(segment.shot.clipId) : undefined;
-      await sound.add(await segmentAudio(segment, clip));
+      await sound.add(await segmentAudio(segment, clips));
       const add = async (i: number, pic: Picture | null) => {
         signal.throwIfAborted();
         drawFrame(ctx, segment, i, pic, project.style);
@@ -114,7 +117,11 @@ export async function exportReel(options: {
         onProgress((frame + 1) / timeline.frames);
       };
       if (segment.kind === "clip" && clip) await eachFrame(segment, clip, add);
-      else for (let i = 0; i < segment.frames; i++) await add(i, null);
+      else {
+        const still = segment.kind === "scene" && segment.shot.picture ? clips.get(segment.shot.picture) : undefined;
+        const pic = still ? await openPicture(still) : null;
+        for (let i = 0; i < segment.frames; i++) await add(i, pic);
+      }
     }
     picture.close();
     sound.close();
@@ -146,7 +153,7 @@ async function eachFrame(
     const first = await track.getFirstTimestamp();
     const times = Array.from({ length: segment.frames }, (_, i) =>
       // Aim at the middle of the output frame so rounding cannot pick the frame before.
-      Math.max(first, segment.sourceStart + (i + 0.5) / FPS),
+      Math.max(first, Math.min(segment.sourceStart + (i + 0.5) / FPS, segment.sourceEnd - 0.5 / FPS)),
     );
     const still = document.createElement("canvas");
     const stillCtx = still.getContext("2d", { alpha: false });

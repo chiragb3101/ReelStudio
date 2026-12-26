@@ -15,7 +15,7 @@ import { withScriptSpelling } from "@/core/captions";
 import { clipSound, estimateCaptions, hearClip, type ListenProgress } from "@/core/listen";
 import { importClip, UserError } from "@/core/media";
 import { cutOneTake } from "@/core/one-take";
-import { copyReel, newProject, newShot } from "@/core/project";
+import { copyReel, mediaOf, newProject, newShot, withoutLost } from "@/core/project";
 import { buildTimeline, trimToSpeech, type Timeline } from "@/core/timeline";
 import type { Clip, Project, Shot, Step } from "@/core/types";
 
@@ -29,6 +29,12 @@ export interface Studio {
   project: Project;
   /** The project right now, for async work that outlives a render. */
   peek: () => Project;
+  /** The edit right now, for the same reason. */
+  peekTimeline: () => Timeline;
+  /** Whether this is still the open reel, also after it had to become a separate copy. */
+  isOpen: (projectId: string) => boolean;
+  /** Changes when another reel is opened, but not when this one becomes a copy. */
+  session: number;
   clips: ReadonlyMap<string, Clip>;
   timeline: Timeline;
   saveState: SaveState;
@@ -40,7 +46,7 @@ export interface Studio {
   notice: string | null;
   dismissNotice: () => void;
   setFocusShot: (id: string | null) => void;
-  /** Whether this server has a writing assistant configured. */
+  /** Whether this server can write, voice and draw. */
   ai: boolean;
   update: (patch: Partial<Project> | ((p: Project) => Partial<Project>)) => void;
   updateShot: (id: string, patch: Partial<Shot> | ((s: Shot) => Partial<Shot>)) => void;
@@ -48,6 +54,14 @@ export interface Studio {
   /** Check, store and attach a video to a shot. Throws UserError with a readable message. */
   attachClip: (shotId: string, file: Blob, name: string, recorded: boolean) => Promise<void>;
   removeClip: (shotId: string) => void;
+  /** Store something the app made and hang it on a shot, unless `wanted` says it came too late. */
+  addMedia: (
+    projectId: string,
+    shotId: string,
+    clip: Clip,
+    patch: Partial<Shot>,
+    wanted: (s: Shot, p: Project) => boolean,
+  ) => Promise<void>;
   /**
    * One video covering the whole script: find each line and cut the video up.
    * Resolves to how many lines were found; 0 means it was added as a single shot.
@@ -91,12 +105,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [project, setProject] = useState<Project>(newProject);
   const [clips, setClips] = useState<ReadonlyMap<string, Clip>>(new Map());
   const [ready, setReady] = useState(false);
+  const [session, setSession] = useState(0);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [ai, setAi] = useState(false);
   const latest = useRef(project);
   const clipsRef = useRef(clips);
   const saved = useRef<Project | null>(null);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
+  /** Reels that became a separate copy while open here, by the copy's id. */
+  const moved = useRef(new Map<string, string>());
   const [importing, setImporting] = useState(0);
   const importingRef = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -112,12 +129,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProject(next);
   }, []);
 
+  const isOpen = useCallback(
+    (id: string) => latest.current.id === id || latest.current.id === moved.current.get(id),
+    [],
+  );
+
   /** Resolves to whether everything is safely stored. Saves run one at a time, in order. */
   const flush = useCallback((): Promise<boolean> => {
     const p = latest.current;
     const footage = clipsRef.current;
     const save = async (): Promise<boolean> => {
       const current = () => latest.current.id === p.id;
+      // Everything in this version went along when the reel became a copy.
+      const copied = moved.current.get(p.id);
+      if (copied && !current()) return saved.current?.id === copied;
       if (saved.current === p) {
         if (latest.current === p) setSaveState("saved");
         return true;
@@ -134,13 +159,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           // Another tab saved this reel first. Keep both versions rather than pick one.
           const mine = current();
           const copy = copyReel(mine ? latest.current : p, (mine ? clipsRef.current : footage).values());
-          await db.saveReel(copy.project, copy.clips, null);
           if (mine) {
+            // Move over before the slow save, so whatever arrives meanwhile lands on the copy.
+            moved.current.set(p.id, copy.project.id);
+            saved.current = null;
             putClips(new Map(copy.clips.map((c) => [c.id, c])));
             commit(copy.project);
+          }
+          await db.saveReel(copy.project, copy.clips, null).catch((e: unknown) => {
+            if (mine) setSaveState("failed");
+            throw e;
+          });
+          if (mine && latest.current.id === copy.project.id) {
             saved.current = copy.project;
             remember(copy.project.id);
-            setSaveState("saved");
+            setSaveState(latest.current === copy.project ? "saved" : "saving");
             setNotice("This reel was also changed in another tab, so this version is now a separate reel. Both are in My reels.");
           }
           return true;
@@ -166,12 +199,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     async (p: Project, step: Step = p.step) => {
       const footage = new Map((await db.loadClips(p.id)).map((c) => [c.id, c]));
       putClips(footage);
+      moved.current.delete(p.id);
+      if (latest.current.id !== p.id) setSession((n) => n + 1);
       saved.current = p;
       // Never claim footage that is not there.
-      const lost = p.shots.some((s) => s.clipId && !footage.has(s.clipId));
-      const shots = p.shots.map((s) =>
-        s.clipId && !footage.has(s.clipId) ? { ...s, clipId: null, trimStart: 0, trimEnd: 0, captions: null } : s,
-      );
+      const lost = p.shots.some((s) => mediaOf(s).some((id) => !footage.has(id)));
+      const shots = p.shots.map((s) => withoutLost(s, footage));
       commit(lost || step !== p.step ? { ...p, shots, step } : p);
       setFocusShot(null);
       setSaveState("saved");
@@ -269,10 +302,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   /** Lets go of unused footage in this tab. Storage lets go of it with the next successful save. */
   const forgetUnused = useCallback(() => {
-    const used = new Set(latest.current.shots.map((s) => s.clipId));
+    const used = new Set(latest.current.shots.flatMap(mediaOf));
     const kept = [...clipsRef.current].filter(([id]) => used.has(id));
     if (kept.length !== clipsRef.current.size) putClips(new Map(kept));
   }, [putClips]);
+
+  /** Take a new file in, as part of the reel that is open now. */
+  const keep = useCallback(
+    (clip: Clip) =>
+      putClips(new Map(clipsRef.current).set(clip.id, { ...clip, projectId: latest.current.id })),
+    [putClips],
+  );
 
   /** Counts imports, so nobody exports the old footage while the new is on its way. */
   const whileImporting = useCallback(async <T,>(work: () => Promise<T>): Promise<T> => {
@@ -297,10 +337,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       });
       const trim = trimToSpeech(sound.speech, clip.duration);
       const captions = await estimateCaptions(clip, line);
-      if (latest.current.id !== projectId) return;
+      if (!isOpen(projectId)) return;
       // Reference the clip before awaiting anything, or another shot's cleanup would drop it.
-      putClips(new Map(clipsRef.current).set(clip.id, clip));
-      updateShot(shotId, {
+      keep(clip);
+      updateShot(shotId, (s) => ({
+        // Silent footage goes under the voice that was made for this line.
+        voiceOver: !!s.voice && !sound.speech.length,
         clipId: clip.id,
         trimStart: trim.start,
         trimEnd: trim.end,
@@ -308,21 +350,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         framing: "fill",
         card: false,
         captions,
-      });
+      }));
       // New footage has not been watched yet.
       update((p) => ({ checked: p.checked?.filter((id) => id !== shotId) ?? [] }));
       forgetUnused();
       await flush();
     }),
-    [flush, whileImporting, putClips, update, updateShot, forgetUnused],
+    [flush, whileImporting, keep, isOpen, update, updateShot, forgetUnused],
   );
 
   const removeClip = useCallback<Studio["removeClip"]>(
     (shotId) => {
-      updateShot(shotId, { clipId: null, trimStart: 0, trimEnd: 0, captions: null });
+      updateShot(shotId, { clipId: null, trimStart: 0, trimEnd: 0, captions: null, voiceOver: false });
       forgetUnused();
     },
     [updateShot, forgetUnused],
+  );
+
+  const addMedia = useCallback<Studio["addMedia"]>(
+    async (projectId, shotId, clip, patch, wanted) => {
+      const shot = latest.current.shots.find((s) => s.id === shotId);
+      if (!isOpen(projectId) || !shot || !wanted(shot, latest.current)) return;
+      keep(clip);
+      updateShot(shotId, patch);
+      forgetUnused();
+      await flush();
+    },
+    [flush, keep, isOpen, updateShot, forgetUnused],
   );
 
   const attachOneTake = useCallback<Studio["attachOneTake"]>(
@@ -340,8 +394,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         },
       );
       signal.throwIfAborted();
-      if (latest.current.id !== projectId) return 0;
-      putClips(new Map(clipsRef.current).set(clip.id, clip));
+      if (!isOpen(projectId)) return 0;
+      keep(clip);
 
       const { shots } = latest.current;
       const cuts = cutOneTake(heard, shots.map((s) => s.line), clip.duration);
@@ -385,7 +439,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       await flush();
       return cuts.length;
     }),
-    [flush, whileImporting, putClips, update, forgetUnused],
+    [flush, whileImporting, keep, isOpen, update, forgetUnused],
   );
 
   const openProject = useCallback<Studio["openProject"]>(
@@ -402,6 +456,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     putClips(new Map());
     const fresh = newProject();
     saved.current = null;
+    setSession((n) => n + 1);
     commit(fresh);
     setFocusShot(null);
     setSaveState("saved");
@@ -414,6 +469,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (latest.current.id === id) {
         saved.current = null;
         putClips(new Map());
+        setSession((n) => n + 1);
         commit(newProject());
       }
     },
@@ -422,6 +478,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const dismissNotice = useCallback(() => setNotice(null), []);
   const peek = useCallback(() => latest.current, []);
+  const peekTimeline = useCallback(() => buildTimeline(latest.current, clipsRef.current), []);
   const { shots } = project;
   const timeline = useMemo(() => buildTimeline({ shots }, clips), [shots, clips]);
 
@@ -430,6 +487,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       ready,
       project,
       peek,
+      peekTimeline,
+      isOpen,
+      session,
       clips,
       timeline,
       saveState,
@@ -444,6 +504,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setStep,
       attachClip,
       removeClip,
+      addMedia,
       attachOneTake,
       listProjects: db.listProjects,
       openProject,
@@ -451,8 +512,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       deleteProject,
     }),
     [
-      ready, project, peek, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, update, updateShot, setStep,
-      attachClip, removeClip, attachOneTake, openProject, startProject, deleteProject,
+      ready, project, peek, peekTimeline, isOpen, session, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, update, updateShot, setStep,
+      attachClip, removeClip, addMedia, attachOneTake, openProject, startProject, deleteProject,
     ],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;

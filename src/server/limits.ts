@@ -1,7 +1,18 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
+import type { AiRequest } from "@/core/ai-contract";
 
 const HOUR = 3_600_000;
+
+/** What each request costs us, in US cents, rounded up. Limits are counted in these. */
+export const CENTS: Record<AiRequest["task"], number> = {
+  reel: 4,
+  graphic: 1,
+  rewrite: 1,
+  post: 1,
+  voice: 1,
+  picture: 1,
+};
 
 export interface Limits {
   perVisitorPerHour: number;
@@ -14,8 +25,8 @@ export function limitsFromEnv(env: Record<string, string | undefined>): Limits {
     return v?.trim() && Number.isInteger(n) && n >= 0 ? n : fallback;
   };
   return {
-    perVisitorPerHour: read(env.AI_LIMIT_PER_VISITOR_HOUR, 20),
-    perDay: read(env.AI_LIMIT_PER_DAY, 500),
+    perVisitorPerHour: read(env.AI_CENTS_PER_VISITOR_HOUR, 60),
+    perDay: read(env.AI_CENTS_PER_DAY, 500),
   };
 }
 
@@ -25,19 +36,19 @@ export class MemoryLimiter {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  take(key: string, limit: number, windowMs: number): boolean {
+  take(key: string, limit: number, windowMs: number, amount = 1): boolean {
     const now = this.now();
     if (this.counts.size > 5000) {
       for (const [k, c] of this.counts) if (c.resets <= now) this.counts.delete(k);
     }
     const count = this.counts.get(key);
     if (!count || count.resets <= now) {
-      if (limit <= 0) return false;
-      this.counts.set(key, { used: 1, resets: now + windowMs });
+      if (amount > limit) return false;
+      this.counts.set(key, { used: amount, resets: now + windowMs });
       return true;
     }
-    if (count.used >= limit) return false;
-    count.used++;
+    if (count.used + amount > limit) return false;
+    count.used += amount;
     return true;
   }
 }
@@ -52,7 +63,7 @@ export function allowed(response: { success: boolean; reason?: string }): boolea
 
 export type Verdict = "ok" | "visitor" | "everyone";
 
-export async function checkLimits(visitor: string): Promise<Verdict> {
+export async function checkLimits(visitor: string, cents: number): Promise<Verdict> {
   const { perVisitorPerHour, perDay } = limitsFromEnv(process.env);
   if (perVisitorPerHour === 0 || perDay === 0) return "everyone";
   const url = process.env.UPSTASH_REDIS_REST_URL;
@@ -64,14 +75,14 @@ export async function checkLimits(visitor: string): Promise<Verdict> {
       limiter: Ratelimit.fixedWindow(perVisitorPerHour, "1 h"),
       prefix: "reelstudio:visitor",
     });
-    if (!allowed(await one.limit(visitor))) return "visitor";
+    if (!allowed(await one.limit(visitor, { rate: cents }))) return "visitor";
     const all = new Ratelimit({
       redis,
       limiter: Ratelimit.fixedWindow(perDay, "1 d"),
       prefix: "reelstudio:all",
     });
-    return allowed(await all.limit("all")) ? "ok" : "everyone";
+    return allowed(await all.limit("all", { rate: cents })) ? "ok" : "everyone";
   }
-  if (!memory.take(`v:${visitor}`, perVisitorPerHour, HOUR)) return "visitor";
-  return memory.take("all", perDay, 24 * HOUR) ? "ok" : "everyone";
+  if (!memory.take(`v:${visitor}`, perVisitorPerHour, HOUR, cents)) return "visitor";
+  return memory.take("all", perDay, 24 * HOUR, cents) ? "ok" : "everyone";
 }

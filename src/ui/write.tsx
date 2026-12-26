@@ -2,9 +2,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
-import { countWords, newShot, speakingSeconds, splitIntoLines } from "@/core/project";
-import { MAX_REEL_SECONDS, TONES, type Shot } from "@/core/types";
+import { countWords, hasScene, isFilmed, newShot, speakingSeconds, splitIntoLines } from "@/core/project";
+import { MAX_REEL_SECONDS, type Shot } from "@/core/types";
+import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
+import { Idea, MakingReel } from "./idea";
 import {
   ActionBar,
   Button,
@@ -23,15 +25,6 @@ const prompts = [
   "What happened next?",
   "What should they remember?",
 ];
-const tones = {
-  direct: ["Straight to it", "Start your day without a screen."],
-  story: ["Tell a story", "Yesterday, I left my phone in the kitchen."],
-  teach: ["Teach me", "Here’s how to break the morning scroll."],
-  provoke: ["Challenge me", "Your phone gets the best hour of your day."],
-  chatty: ["Talk to a friend", "So, I tried a phone-free morning."],
-  rally: ["Get us moving", "Let’s take our mornings back together."],
-};
-
 function Grow(props: ComponentProps<"textarea">) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -49,8 +42,41 @@ function Grow(props: ComponentProps<"textarea">) {
 }
 
 export function WriteStep() {
+  const { project, ai, update, peek, setStep } = useStudio();
+  const { reveal } = useRewards();
+  const maker = useMaker();
+  const [byHand, setByHand] = useState(false);
+  const [error, setError] = useState("");
+  const errorText = useErrorText();
+  async function make() {
+    setError("");
+    try {
+      if (await maker.make()) reveal();
+    } catch (e) {
+      const { shots } = peek();
+      // The script and edit made it; Cut says what is missing and offers to finish it.
+      if (shots.length && shots.every(isFilmed) && shots.some(hasScene)) setStep("cut");
+      else setError(errorText(e));
+    }
+  }
+  if (maker.making) return <MakingReel making={maker.making} stop={maker.stop} />;
+  if (ai && !byHand && !project.shots.length) {
+    return (
+      <Idea
+        error={error}
+        onMake={() => void make()}
+        onWrite={() => setByHand(true)}
+        onVideo={() => update({ shots: [newShot()], step: "shoot" })}
+      />
+    );
+  }
+  return <Lines makeError={error} onMake={() => void make()} />;
+}
+
+/** The script, one line per shot. */
+function Lines({ makeError, onMake }: { makeError: string; onMake: () => void }) {
   const { project, ai, update, removeClip } = useStudio();
-  const { idea, tone } = project;
+  const { tone } = project;
   const { advance } = useRewards();
   const [initial] = useState(() => prompts.map(() => newShot()));
   const shots = project.shots.length ? project.shots : initial;
@@ -62,7 +88,6 @@ export function WriteStep() {
   const active = shots[current];
   const [error, setError] = useState("");
   const errorText = useErrorText();
-  const [draft, setDraft] = useState(false);
   const [busy, setBusy] = useState(false);
   const [undos, setUndos] = useState<Record<string, { line: string; result: string }>>({});
   const [menu, setMenu] = useState(false);
@@ -133,22 +158,20 @@ export function WriteStep() {
     });
     replace(next, next[0]);
   }
+  const written = shots.filter((s) => s.line.trim());
+  /** Lines the app could still turn into scenes. */
+  const bare = ai && written.some((s) => !hasScene(s) && !s.clipId);
+  const made = !bare && written.length > 0 && written.every(isFilmed) && written.some(hasScene);
+  function leave(to: "shoot" | "cut") {
+    update({ shots: shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
+    advance(to);
+  }
   function upload() {
     update({ shots: [newShot()], step: "shoot" });
   }
-  async function assist(how?: "shorter" | "punchier" | "plainer") {
-    if (
-      !how &&
-      started &&
-      !window.confirm("Replace your written lines with a new draft? Your clips will stay in order.")
-    )
-      return;
-    if (how && active.line.length > 600) {
+  async function assist(how: "shorter" | "punchier" | "plainer") {
+    if (active.line.length > 600) {
       setError("Shorten this line to 600 characters before rewriting it.");
-      return;
-    }
-    if (!how && idea.trim().length > 4000) {
-      setError("Shorten your idea to 4,000 characters before drafting.");
       return;
     }
     setError("");
@@ -156,31 +179,15 @@ export function WriteStep() {
     const controller = new AbortController();
     request.current = controller;
     try {
-      if (how) {
-        const { line } = await askAi(
-          {
-            task: "rewrite",
-            how,
-            line: active.line,
-            tone,
-            script: shots
-              .map((s) => s.line.slice(0, 600))
-              .filter(Boolean)
-              .slice(0, 20),
-          },
-          controller.signal,
-        );
-        if (controller.signal.aborted) return;
-        setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, result: line } }));
-        edit(current, { line });
-        setMenu(false);
-      } else {
-        const result = await askAi({ task: "draft", idea, tone }, controller.signal);
-        if (controller.signal.aborted) return;
-        const next = result.shots.map((s, i) => ({ ...(shots[i] ?? newShot()), ...s }));
-        replace([...next, ...shots.slice(next.length).filter((s) => s.clipId)], next[0]);
-        setDraft(false);
-      }
+      const script = shots
+        .map((s) => s.line.slice(0, 600))
+        .filter(Boolean)
+        .slice(0, 20);
+      const { line } = await askAi({ task: "rewrite", how, line: active.line, tone, script }, controller.signal);
+      if (controller.signal.aborted) return;
+      setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, result: line } }));
+      edit(current, { line });
+      setMenu(false);
     } catch (e) {
       if (!controller.signal.aborted) setError(errorText(e));
     } finally {
@@ -295,19 +302,6 @@ export function WriteStep() {
             <Icon name="upload" />I have a video
           </Button>
         )}
-        {ai && (
-          <Button
-            variant="quiet"
-            disabled={busy}
-            onClick={() => {
-              setError("");
-              setDraft(true);
-            }}
-          >
-            <Icon name="spark" />
-            Draft it for me
-          </Button>
-        )}
         {longLine && (
           <Button variant="quiet" disabled={busy} onClick={splitScript}>
             Split into lines
@@ -315,18 +309,27 @@ export function WriteStep() {
         )}
       </div>
       {total > MAX_REEL_SECONDS && <Notice tone="error">Too long for a reel. Lose a few lines.</Notice>}
+      {makeError && <Notice tone="error">{makeError}</Notice>}
       <ActionBar>
         <Button
-          variant="primary"
+          variant={bare || made ? "secondary" : "primary"}
           size="lg"
           disabled={!started || busy}
-          onClick={() => {
-            update({ shots: shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
-            advance("shoot");
-          }}
+          onClick={() => leave("shoot")}
         >
           Film it
         </Button>
+        {made ? (
+          <Button variant="primary" size="lg" disabled={busy} onClick={() => leave("cut")}>
+            Watch it
+          </Button>
+        ) : (
+          bare && (
+            <Button variant="primary" size="lg" disabled={busy} onClick={onMake}>
+              Make it for me
+            </Button>
+          )
+        )}
       </ActionBar>
       <Dialog
         open={menu}
@@ -378,53 +381,6 @@ export function WriteStep() {
           />
         </div>
       </Dialog>
-      {ai && (
-        <Dialog
-          open={draft}
-          title="Draft it for me"
-          onClose={() => {
-            stopAsking();
-            setDraft(false);
-          }}
-        >
-          <label className="block text-sm text-soft">
-            What’s it about?
-            <textarea
-              rows={3}
-              value={idea}
-              readOnly={busy}
-              placeholder="Your idea, in a few words"
-              onChange={(e) => update({ idea: e.target.value })}
-              className="field mt-2 resize-none"
-            />
-          </label>
-          <div role="group" aria-label="Tone" className="mt-4 flex flex-wrap gap-2">
-            {TONES.map((t) => (
-              <button
-                type="button"
-                key={t}
-                aria-pressed={t === tone}
-                className="min-h-11 rounded-full bg-mist px-4 text-sm aria-pressed:bg-ink aria-pressed:text-white"
-                onClick={() => update({ tone: t })}
-              >
-                {tones[t][0]}
-              </button>
-            ))}
-          </div>
-          <p className="mt-3 text-sm text-soft">“{tones[tone][1]}”</p>
-          {error && <Notice tone="error">{error}</Notice>}
-          <Button
-            variant="primary"
-            size="lg"
-            busy={busy}
-            disabled={idea.trim().length < 3}
-            className="mt-6 w-full"
-            onClick={() => assist()}
-          >
-            Draft it
-          </Button>
-        </Dialog>
-      )}
     </div>
   );
 }

@@ -26,6 +26,8 @@ interface Win {
   step: Step;
   to: Step | null;
   headline: string;
+  /** What the button says, when it is not simply the next step. */
+  action?: string;
   detail: string;
   wins: Step[];
   stats: Stat[];
@@ -95,9 +97,9 @@ function WinScreen({ win, next, close }: { win: Win; next: () => void; close: ()
     play("win");
     return () => el?.close();
   }, []);
-  const label = win.to
+  const label = win.action ?? (win.to
     ? { write: "Keep going", shoot: "Film it", cut: "Cut it", finish: "Finish it" }[win.to]
-    : "Watch it";
+    : "Watch it");
   const ring = "size-[min(17rem,36dvh)]";
   return (
     <dialog
@@ -153,6 +155,8 @@ interface Rewards {
   cheer: (text: string) => void;
   /** Move on. If that completes a step for the first time on this reel, its arc closes first. */
   advance: (to: Step) => void;
+  /** The app wrote and filled the whole reel: two arcs close at once. */
+  reveal: () => void;
   /** The file exists: the ring closes, and there is one more reel to your name. */
   premiere: (blob: Blob, watch: () => void) => void;
 }
@@ -210,7 +214,7 @@ function complete(step: Step, project: Project): boolean {
 }
 
 export function RewardsProvider({ children }: { children: ReactNode }) {
-  const { peek, timeline, update, setStep } = useStudio();
+  const { peek, peekTimeline, update, setStep } = useStudio();
   const [win, setWin] = useState<Win | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
 
@@ -226,10 +230,11 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const award = useCallback(
-    (step: Step, to: Step | null, reel: Win["reel"] = null) => {
+    (step: Step, to: Step | null, reel: Win["reel"] = null, words: Partial<Win> = {}) => {
       const project = peek();
       // A finished file means every step behind it is settled, whichever way it got there.
       const wins = STEPS.filter((s) => step === "finish" || s === step || project.wins?.includes(s));
+      const timeline = peekTimeline();
       const stats = statsFor(step, project, timeline.segments.length, timeline.seconds);
       let detail = "";
       if (step === "finish") {
@@ -242,9 +247,9 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
       }
       update({ wins });
       setToast(null);
-      setWin({ step, to, wins, stats, detail, reel, headline: HEADLINES[step] });
+      setWin({ step, to, wins, stats, detail, reel, headline: HEADLINES[step], ...words });
     },
-    [peek, update, timeline],
+    [peek, peekTimeline, update],
   );
 
   const value = useMemo<Rewards>(
@@ -256,12 +261,16 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
         if (complete(step, project) && !wins?.includes(step) && STEPS.indexOf(to) > STEPS.indexOf(step)) award(step, to);
         else setStep(to);
       },
+      reveal: () => {
+        update((p) => ({ wins: [...(p.wins ?? []).filter((s) => s !== "write"), "write"] }));
+        award("shoot", "cut", null, { headline: "First cut ready", action: "Watch it" });
+      },
       premiere: (blob, watch) => {
         if (peek().wins?.includes("finish")) cheer("New version ready");
         else award("finish", null, { blob, watch });
       },
     }),
-    [cheer, award, peek, setStep],
+    [cheer, award, peek, setStep, update],
   );
 
   return (

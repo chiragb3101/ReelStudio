@@ -1,5 +1,7 @@
-import { drawFrame, loadFonts, type Picture } from "./draw";
+import { drawFrame, type Picture } from "./draw";
 import { segmentAudio } from "./export";
+import { openPicture } from "./media";
+import { loadFonts } from "./paint";
 import type { Segment, Timeline } from "./timeline";
 import { FPS, FRAME_H, FRAME_W, SAMPLE_RATE, type Clip, type Style } from "./types";
 
@@ -31,6 +33,7 @@ export class Player {
   private audio: AudioContext | null = null;
   private nodes: AudioBufferSourceNode[] = [];
   private readonly mixes = new Map<string, Promise<AudioBuffer>>();
+  private readonly stills = new Map<string, Picture | null>();
   private timeline: Timeline = { segments: [], frames: 0, seconds: 0 };
   private clips: ReadonlyMap<string, Clip> = new Map();
   private style: Style | null = null;
@@ -74,7 +77,7 @@ export class Player {
 
   load(timeline: Timeline, clips: ReadonlyMap<string, Clip>, style: Style) {
     const key = (t: Timeline) =>
-      t.segments.map((s) => `${s.shot.clipId}:${s.sourceStart}:${s.frames}`).join("|");
+      t.segments.map((s) => `${s.shot.clipId}:${s.sourceStart}:${this.soundKey(s)}`).join("|");
     const cut = key(timeline) !== key(this.timeline);
     this.timeline = timeline;
     this.clips = clips;
@@ -85,7 +88,27 @@ export class Player {
       if (this.state.playing) this.pause();
       this.set({ frame: Math.min(this.state.frame, Math.max(0, timeline.frames - 1)) });
     }
+    this.openStills();
     if (!this.state.playing) this.cue();
+  }
+
+  /** Decode the pictures scenes use ahead of time, since painting cannot wait. */
+  private openStills() {
+    const wanted = new Set(this.timeline.segments.flatMap((s) => (s.kind === "scene" && s.shot.picture) || []));
+    for (const id of this.stills.keys()) if (!wanted.has(id)) this.stills.delete(id);
+    for (const id of wanted) {
+      const clip = this.clips.get(id);
+      if (!clip || this.stills.has(id)) continue;
+      this.stills.set(id, null);
+      void openPicture(clip).then((pic) => {
+        if (this.stills.has(id)) this.stills.set(id, pic);
+        if (!this.state.playing) this.paint();
+      });
+    }
+  }
+
+  private soundKey(s: Segment) {
+    return `${s.sound?.clipId}:${s.sound?.start}:${s.frames}`;
   }
 
   private find(frame: number): Segment | undefined {
@@ -114,8 +137,10 @@ export class Player {
     return deck;
   }
 
+  /** A made voice can outlast the trimmed footage under it; the last picture then holds, as in the export. */
   private sourceTime(segment: Segment, frame: number) {
-    return segment.sourceStart + (frame - segment.startFrame) / FPS;
+    const time = segment.sourceStart + (frame - segment.startFrame) / FPS;
+    return Math.min(time, Math.max(0, segment.sourceEnd - 1 / FPS));
   }
 
   /** Point the video at the paused position. */
@@ -151,16 +176,17 @@ export class Player {
       if (!deck || deck.video.readyState < 2) return;
       const { videoWidth: width, videoHeight: height } = deck.video;
       picture = { image: deck.video, width, height };
+    } else if (segment.shot.picture) {
+      picture = this.stills.get(segment.shot.picture) ?? null;
     }
     drawFrame(this.ctx, segment, this.state.frame - segment.startFrame, picture, this.style);
   }
 
   private mix(segment: Segment): Promise<AudioBuffer> {
-    const clip = segment.shot.clipId ? this.clips.get(segment.shot.clipId) : undefined;
-    const key = `${clip?.id}:${segment.sourceStart}:${segment.frames}`;
+    const key = this.soundKey(segment);
     let found = this.mixes.get(key);
     if (!found) {
-      found = segmentAudio(segment, clip);
+      found = segmentAudio(segment, this.clips);
       found.catch(() => this.mixes.delete(key));
       this.mixes.set(key, found);
       const [oldest] = this.mixes.keys();
@@ -245,10 +271,14 @@ export class Player {
       if (deck) {
         const want = this.sourceTime(segment, frame);
         const behind = want - deck.video.currentTime;
-        if (Math.abs(behind) > 0.2 && !deck.video.seeking) deck.video.currentTime = want;
+        const held = segment.sourceStart + (frame - segment.startFrame) / FPS > want + 1e-6;
+        if (held) {
+          deck.video.pause();
+          if (Math.abs(behind) > 0.5 / FPS && !deck.video.seeking) deck.video.currentTime = want;
+        } else if (Math.abs(behind) > 0.2 && !deck.video.seeking) deck.video.currentTime = want;
         // Small drift is pulled in by speed; seeking for it would stutter.
-        deck.video.playbackRate = Math.abs(behind) < 0.03 ? 1 : behind > 0 ? 1.06 : 0.94;
-        if (deck.video.paused) void deck.video.play().catch(() => undefined);
+        if (!held) deck.video.playbackRate = Math.abs(behind) < 0.03 ? 1 : behind > 0 ? 1.06 : 0.94;
+        if (!held && deck.video.paused && !deck.video.ended) void deck.video.play().catch(() => undefined);
       }
       const next = this.timeline.segments[segment.index + 1];
       for (const d of this.decks) if (d !== deck && !d.video.paused) d.video.pause();
