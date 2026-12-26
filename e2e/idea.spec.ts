@@ -73,7 +73,7 @@ async function standIn(
   const asked: Asked[] = [];
   await page.route(/huggingface\.co|hf\.co|jsdelivr\.net/, (r) => r.abort());
   await page.route("**/api/ai", async (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { available: true, copiesVoices } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { available: true, copiesVoices, composes: true } });
     const body = route.request().postDataJSON() as Asked;
     asked.push(body);
     await wait(body.task);

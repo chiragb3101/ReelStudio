@@ -9,7 +9,8 @@ import { CutStep } from "./cut";
 import { FinishStep } from "./finish";
 import { ShootStep } from "./shoot";
 import { WriteStep } from "./write";
-import { Button, Dialog, guardBack, Icon, IconButton, Notice, Toggle, useErrorText } from "./kit";
+import { Button, Dialog, guardBack, Icon, IconButton, Notice, Row, Toggle, useErrorText } from "./kit";
+import { PlanSheet } from "./plan-sheet";
 import { RewardsProvider, useRewards } from "./rewards";
 import { Logo, Ring } from "./ring";
 import { finishedReels, milestone, play, setSound, soundOn } from "./trophies";
@@ -21,6 +22,7 @@ function Reels({ close }: { close: () => void }) {
   const [list, setList] = useState<Project[]>();
   const [deleting, setDeleting] = useState<Project>();
   const [error, setError] = useState("");
+  const [planning, setPlanning] = useState(false);
   const [sound, toggleSound] = useState(soundOn);
   const errorText = useErrorText();
   const count = finishedReels().length;
@@ -103,6 +105,8 @@ function Reels({ close }: { close: () => void }) {
             ))}
           </ul>
           <div className="mt-2 border-t border-rule pt-3">
+            <Row icon="spark" label="Your own AI plan" detail="Claude or ChatGPT" onClick={() => setPlanning(true)} />
+            {planning && <PlanSheet close={() => setPlanning(false)} />}
             <Toggle
               label="Sounds"
               checked={sound}

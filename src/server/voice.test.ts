@@ -155,3 +155,21 @@ describe("voice helpers", () => {
   });
   it("copes without timings", () => expect(wordsFrom(null)).toEqual([]));
 });
+
+describe("stock voices", () => {
+  const read = () =>
+    askAi(new Request("https://reel.test/api/ai", { method: "POST", headers: headers(), body: JSON.stringify({ task: "voice", line: "Hi you", by: "sarah" }) }));
+
+  it("come straight from ElevenLabs, with no other key", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const calls = elevenLabs("", (path) => (path.includes("/text-to-speech/") ? Response.json({ audio_base64: "QUJD", alignment: null }) : undefined));
+    expect((await read()).status).toBe(200);
+    expect(calls).toEqual(["POST /v1/text-to-speech/EXAVITQu4vr4xnSDxMaL/with-timestamps"]);
+  });
+
+  it("fall back to OpenRouter when the month's letters are used up", async () => {
+    const calls = elevenLabs("", (path) => (path.includes("/text-to-speech/") ? Response.json({ detail: { status: "quota_exceeded" } }, { status: 401 }) : undefined));
+    await read();
+    expect(calls.at(-1)).toMatch(/audio\/speech$/);
+  });
+});

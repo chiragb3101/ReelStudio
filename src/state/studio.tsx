@@ -50,6 +50,10 @@ export interface Studio {
   ai: boolean;
   /** Whether it can also copy somebody's own voice. */
   copiesVoices: boolean;
+  /** Whether AI can compose a track. */
+  composes: boolean;
+  /** Ask the server again what it can do, after the person changed the plan it writes on. */
+  checkAi: () => void;
   /** Take in something of the person's own, and put it in every shot that waits for it. */
   attachAsset: (assetId: string, file: Blob, name: string) => Promise<void>;
   removeAsset: (assetId: string) => void;
@@ -132,6 +136,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [ai, setAi] = useState(false);
   const [copiesVoices, setCopiesVoices] = useState(false);
+  const [composes, setComposes] = useState(false);
+  const checkAi = useCallback(() => {
+    fetch("/api/ai")
+      .then((r) => r.json())
+      .then((r: { available?: boolean; copiesVoices?: boolean; composes?: boolean }) => {
+        setAi(r.available === true);
+        setCopiesVoices(r.copiesVoices === true);
+        setComposes(r.composes === true);
+      })
+      .catch(() => undefined);
+  }, []);
   const latest = useRef(project);
   const clipsRef = useRef(clips);
   const saved = useRef<Project | null>(null);
@@ -261,18 +276,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       if (live) setReady(true);
     })();
-    fetch("/api/ai")
-      .then((r) => r.json())
-      .then((r: { available?: boolean; copiesVoices?: boolean }) => {
-        if (!live) return;
-        setAi(r.available === true);
-        setCopiesVoices(r.copiesVoices === true);
-      })
-      .catch(() => undefined);
+    checkAi();
     return () => {
       live = false;
     };
-  }, [show]);
+  }, [show, checkAi]);
 
   useEffect(() => {
     if (!ready) return;
@@ -596,6 +604,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       dismissNotice,
       ai,
       copiesVoices,
+      composes,
+      checkAi,
       attachAsset,
       removeAsset,
       update,
@@ -612,7 +622,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       deleteProject,
     }),
     [
-      ready, project, peek, peekTimeline, isOpen, session, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, copiesVoices, attachAsset, removeAsset, update, updateShot, setStep,
+      ready, project, peek, peekTimeline, isOpen, session, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, copiesVoices, composes, checkAi, attachAsset, removeAsset, update, updateShot, setStep,
       attachClip, removeClip, addMedia, keepTrack, attachOneTake, openProject, startProject, deleteProject,
     ],
   );

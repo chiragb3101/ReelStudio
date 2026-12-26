@@ -1,7 +1,8 @@
 import { aiRequest, type AiRequest } from "@/core/ai-contract";
 import { checkLimits, costOf } from "@/server/limits";
 import { canCopyVoices, isCopy, NoSuchVoice } from "@/server/elevenlabs";
-import { answer, wrote } from "@/server/openrouter";
+import { answer, canDraw, canRead, wrote } from "@/server/openrouter";
+import { PlanError, plansFor } from "@/server/own-plan";
 import { readUpTo } from "@/server/read";
 import { fail, sameSite, visitorOf } from "@/server/visitor";
 
@@ -28,15 +29,15 @@ const FAILED: Record<AiRequest["task"], string> = {
   picture: "The picture couldn't be made. Try again in a minute.",
 };
 
-export function GET() {
+export async function GET(request: Request) {
+  const { local, using } = await plansFor(request);
   return Response.json(
-    { available: Boolean(process.env.OPENROUTER_API_KEY), copiesVoices: canCopyVoices() },
+    { available: Boolean(using) || canDraw(), copiesVoices: canCopyVoices(), composes: canDraw(), local },
     { headers: { "Cache-Control": "no-store" } },
   );
 }
 
 export async function POST(request: Request) {
-  if (!process.env.OPENROUTER_API_KEY) return fail(503, "AI isn't switched on here. You can write and film it yourself.");
   if (!sameSite(request)) return fail(403, "This only works from inside ReelStudio.");
 
   const raw = await readUpTo(request, MAX_WITH_PICTURES);
@@ -59,9 +60,16 @@ export async function POST(request: Request) {
     return fail(410, "Your copied voice can't be used here any more. Copy it again, or record the line.");
   }
 
+  // Writing goes on the person's own plan when there is one; voices, pictures and music never can.
+  const { using: plan, local } = await plansFor(request);
+  if (data.task === "voice" ? !canRead() : data.task === "picture" || data.task === "music" ? !canDraw() : data.task !== "speak" && !plan && !canDraw()) {
+    return fail(503, data.task === "voice" ? "There is no voice to read this here. Record the line yourself, or add an ElevenLabs key." : "AI isn't switched on here. You can write and film it yourself.");
+  }
+
   let verdict;
   try {
-    verdict = await checkLimits(visitorOf(request), costOf(data));
+    // On their own computer people spend only what is theirs.
+    verdict = local ? "ok" : await checkLimits(visitorOf(request), costOf(data));
   } catch (e) {
     // Fail closed: a broken limiter must not mean unlimited spending.
     console.error("rate limiter failed", e);
@@ -77,8 +85,9 @@ export async function POST(request: Request) {
   try {
     // Finish inside maxDuration, so the person gets a sentence and not a gateway error.
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(data.task === "scene" ? 170_000 : data.task === "music" || data.task === "plan" ? 110_000 : 55_000)]);
-    return Response.json({ result: await answer(data, signal) });
+    return Response.json({ result: await answer(data, { signal, plan }) });
   } catch (e) {
+    if (e instanceof PlanError) return fail(429, e.message);
     if (e instanceof NoSuchVoice) return fail(410, "Your copied voice is no longer stored. Copy it again, or record the line.");
     console.error(e);
     return fail(502, FAILED[data.task]);

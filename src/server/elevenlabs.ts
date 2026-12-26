@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { CONSENT, PASSAGE, type AiRequest, type AiResult, type Challenge, type CopiedVoice } from "@/core/ai-contract";
+import type { VoiceName } from "@/core/types";
 import { readUpTo } from "./read";
 import { sign, signed } from "./sign";
 
@@ -10,7 +11,7 @@ const PREFIX = "reelstudio-";
 const MAX_REPLY = 4_000_000;
 
 const key = () => process.env.ELEVENLABS_API_KEY ?? "";
-export const canCopyVoices = () => Boolean(key() && process.env.OPENROUTER_API_KEY);
+export const canCopyVoices = () => Boolean(key());
 
 class Refused extends Error {
   constructor(
@@ -157,20 +158,32 @@ export function wordsFrom(a: z.infer<typeof speech>["alignment"]): AiResult<"spe
   return words;
 }
 
-export async function speak(
-  { line, id }: Extract<AiRequest, { task: "speak" }>,
-  signal: AbortSignal,
-): Promise<AiResult<"speak">> {
+async function say(line: string, id: string, model: string, signal: AbortSignal): Promise<AiResult<"speak">> {
+  const said = speech.parse(
+    await call(`/v1/text-to-speech/${encodeURIComponent(id)}/with-timestamps?output_format=mp3_44100_128`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: line, model_id: model }),
+      signal,
+    }),
+  );
+  return { audio: said.audio_base64, type: "audio/mpeg", words: wordsFrom(said.alignment) };
+}
+
+/** ElevenLabs' own voices, which every account has. */
+const STOCK: Record<VoiceName, string> = {
+  sarah: "EXAVITQu4vr4xnSDxMaL",
+  george: "JBFqnCBsd6RMkjVDRZzb",
+  jessica: "cgSgspJ2msm6clMCkdW9",
+  brian: "nPczCjzI2devNBz1zQrb",
+};
+/** The quicker model, at half the letters of the one copies are read with. */
+export const readStock = (line: string, by: VoiceName, signal: AbortSignal) =>
+  say(line, STOCK[by], process.env.ELEVENLABS_STOCK_MODEL || "eleven_flash_v2_5", signal);
+
+export async function speak({ line, id }: Extract<AiRequest, { task: "speak" }>, signal: AbortSignal): Promise<AiResult<"speak">> {
   try {
-    const said = speech.parse(
-      await call(`/v1/text-to-speech/${encodeURIComponent(id)}/with-timestamps?output_format=mp3_44100_128`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: line, model_id: process.env.ELEVENLABS_MODEL || "eleven_multilingual_v2" }),
-        signal,
-      }),
-    );
-    return { audio: said.audio_base64, type: "audio/mpeg", words: wordsFrom(said.alignment) };
+    return await say(line, id, process.env.ELEVENLABS_MODEL || "eleven_multilingual_v2", signal);
   } catch (e) {
     throw gone(e) ? new NoSuchVoice() : e;
   }

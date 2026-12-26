@@ -24,6 +24,7 @@ ReelStudio helps a person make a reel in minutes, with them in it: questions and
 - A drawn frame depends only on the segment and the frame number, so preview, seek and export agree.
 - Every file a reel uses, in a shot or in `Brief.assets`, goes through `mediaOf` in `src/core/project.ts`, or saving deletes it.
 - `/api/ai` is open to strangers: every task needs a cost in `CENTS`, and pictures are drawn only from prompts the server signed.
+- A person's own Claude or ChatGPT plan (`src/server/own-plan.ts`) is used only by `npm run local`, for requests from that same computer, never on a hosted server. The official programs are run without tools (web search for facts aside), without our keys, in an empty folder.
 - Reference a clip from a shot before awaiting, or `forgetUnused` in `src/state/studio.tsx` drops it.
 - Design for a 390px phone first, then check desktop. White page, near-black text; yellow only for the main button, the current step and the win screens. One main action per screen, at the bottom; anything secondary goes in a sheet (`Dialog` with `Row`s in `src/ui/kit.tsx`). Adding something to a screen means taking something off it. Progress feels like closing rings: `src/ui/ring.tsx` and real numbers. No mascots, faces, stickers, cartoon icons or confetti.
 - A step closes its arc once per reel, and only when it is complete (`complete` in `src/ui/rewards.tsx`): a line written, every shot filled, every shot watched. People may move on without it. A finished file closes all four.

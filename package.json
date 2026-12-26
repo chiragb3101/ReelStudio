@@ -9,6 +9,7 @@
     "prebuild": "npm run -s assets",
     "build": "next build",
     "start": "next start",
+    "local": "node scripts/local.mjs",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
