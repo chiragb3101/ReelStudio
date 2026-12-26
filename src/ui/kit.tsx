@@ -23,6 +23,9 @@ const paths = {
   flip: "M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6",
   arrow: "M3 12h18m-7-7 7 7-7 7",
   back: "M21 12H3m7-7-7 7 7 7",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  next: "M9 5l7 7-7 7",
+  spark: "M12 3q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9z",
 };
 export type IconName = keyof typeof paths;
 export function Icon({
@@ -43,7 +46,7 @@ export function Icon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth={name === "more" ? 3.5 : 2}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -127,46 +130,43 @@ export function guardBack(): boolean {
 
 type ContentProps = { children?: ReactNode };
 
-/** The yellow part of a step: its name, a word on where you stand, and how far along you are. */
-export function StepHead({
-  title,
-  compact = false,
-  meter,
-  children,
-}: ContentProps & { title: string; /** Leave the room to the video on a phone. */ compact?: boolean; meter?: { value: number; label: string } }) {
+/** A step's name, and at most one small fact beside it. */
+export function StepHead({ title, aside, children }: ContentProps & { title: string; aside?: ReactNode }) {
   return (
-    <div className={compact ? "mb-3 max-md:flex max-md:items-center max-md:gap-3 md:mb-6" : "mb-4 md:mb-6"}>
-      <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="font-display text-3xl leading-none font-extrabold md:text-5xl">{title}</h1>
-          {children && (
-            <p role="status" className={`mt-1.5 leading-snug text-umber md:text-lg ${compact ? "max-md:sr-only" : ""}`}>
-              {children}
-            </p>
-          )}
-        </div>
+    <div className="mb-6">
+      <div className="flex items-baseline justify-between gap-4">
+        <h1 className="font-display text-[28px] leading-8 font-bold">{title}</h1>
+        {aside && (
+          <p role="status" className="text-sm text-soft tabular-nums">
+            {aside}
+          </p>
+        )}
       </div>
-      {meter && (
-        <div className={`flex items-center gap-3 ${compact ? "flex-1 md:mt-3" : "mt-3"}`}>
-          <div
-            role="progressbar"
-            aria-label={meter.label}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(Math.min(1, meter.value) * 100)}
-            className="h-4 flex-1 overflow-hidden rounded-full bg-ink/15 p-[3px]"
-          >
-            <div
-              className="h-full min-w-2.5 rounded-full bg-ink transition-[width] duration-500"
-              style={{ width: `${Math.min(1, meter.value) * 100}%` }}
-            />
-          </div>
-          <span aria-hidden="true" className="text-sm font-semibold tabular-nums">
-            {meter.label}
-          </span>
-        </div>
-      )}
+      {children && <p className="mt-2 text-soft">{children}</p>}
     </div>
+  );
+}
+/** One line of a list: opens something, or does it. */
+export function Row({
+  icon,
+  label,
+  detail,
+  danger = false,
+  ...props
+}: ComponentProps<"button"> & { icon: IconName; label: string; detail?: string; danger?: boolean }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={`flex min-h-14 w-full items-center gap-4 text-left font-semibold ${danger ? "text-rec" : ""}`}
+    >
+      <Icon name={icon} size={22} className="shrink-0" />
+      <span className="min-w-0 flex-1">
+        {label}
+        {detail && <span className="block truncate text-sm font-normal text-soft">{detail}</span>}
+      </span>
+      {detail && <Icon name="next" className="shrink-0 text-soft" />}
+    </button>
   );
 }
 export function Notice({
@@ -177,7 +177,7 @@ export function Notice({
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
-      className={`my-2 flex flex-wrap items-center justify-between gap-2 rounded-3xl px-4 py-3 text-sm ${tone === "error" ? "bg-blush font-medium text-[#8f1c17]" : "bg-butter"}`}
+      className={`my-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-sm ${tone === "error" ? "bg-blush text-[#8f1c17]" : "bg-mist"}`}
     >
       <div className="flex-1 basis-48">{children}</div>
       {action}
@@ -225,7 +225,7 @@ export function Segmented<T extends string>({
           type="button"
           key={o.value}
           aria-pressed={value === o.value}
-          className="min-h-11 flex-1 rounded-full px-2 font-display text-base font-bold transition-colors aria-pressed:bg-ink aria-pressed:text-white"
+          className="min-h-11 flex-1 rounded-full px-2 text-soft transition-colors aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-ink aria-pressed:shadow-[0_1px_4px_#17150f1f]"
           onClick={() => onChange(o.value)}
         >
           {o.label}
@@ -249,11 +249,11 @@ export function Toggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="group flex min-h-11 w-full items-center justify-between gap-3 text-sm font-semibold"
+      className="group flex min-h-11 w-full items-center justify-between gap-3"
     >
       {label}
       <span className="w-14 rounded-full bg-[#8d8778] p-1 transition-colors group-aria-checked:bg-ink">
-        <span className="block size-6 rounded-full bg-white transition-transform group-aria-checked:translate-x-6 group-aria-checked:bg-signal" />
+        <span className="block size-6 rounded-full bg-white transition-transform group-aria-checked:translate-x-6" />
       </span>
     </button>
   );
@@ -276,9 +276,9 @@ export function Slider({
   format?: (v: number) => string;
 }) {
   return (
-    <label className="block text-sm font-semibold">
+    <label className="block">
       {label}
-      <span className="float-right font-normal tabular-nums">{format?.(value) ?? value}</span>
+      <span className="float-right text-sm leading-6 text-soft tabular-nums">{format?.(value) ?? value}</span>
       <input
         type="range"
         aria-label={label}
@@ -323,13 +323,13 @@ function OpenDialog({ onClose, title, children }: ContentProps & { onClose: () =
         e.preventDefault();
         onClose();
       }}
-      className="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-lg animate-rise rounded-t-[32px] bg-white p-5 pb-[calc(20px+env(safe-area-inset-bottom))] text-ink md:my-auto md:rounded-[32px] md:p-6"
+      className="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-lg animate-rise rounded-t-[32px] bg-white p-6 pb-[calc(24px+env(safe-area-inset-bottom))] text-ink md:my-auto md:rounded-[32px]"
     >
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 id={id} className="font-display text-3xl font-extrabold">
+        <h2 id={id} className="font-display text-xl font-bold">
           {title}
         </h2>
-        <IconButton label="Close dialog" onClick={onClose}>
+        <IconButton label="Close dialog" className="-mr-3" onClick={onClose}>
           <Icon name="close" />
         </IconButton>
       </div>

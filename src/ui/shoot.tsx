@@ -10,8 +10,10 @@ import {
   Button,
   Dialog,
   Icon,
+  IconButton,
   Notice,
   Poster,
+  Row,
   StepHead,
   useErrorText,
 } from "./kit";
@@ -39,7 +41,7 @@ function Replay({ clip, shot }: { clip: Clip; shot: Shot }) {
       ref={ref}
       controls
       playsInline
-      className="max-h-[65dvh] w-full rounded-3xl bg-stage"
+      className="max-h-[65dvh] w-full rounded-2xl bg-stage"
       onTimeUpdate={(e) => {
         if (e.currentTarget.currentTime >= shot.trimEnd) {
           e.currentTarget.pause();
@@ -49,7 +51,7 @@ function Replay({ clip, shot }: { clip: Clip; shot: Shot }) {
     />
   );
 }
-function OneTake({ disabled, onBusy }: { disabled: boolean; onBusy: (busy: boolean) => void }) {
+function OneTake({ close }: { close: () => void }) {
   const { project, update, attachOneTake } = useStudio();
   const { cheer } = useRewards();
   const input = useRef<HTMLInputElement>(null);
@@ -67,7 +69,6 @@ function OneTake({ disabled, onBusy }: { disabled: boolean; onBusy: (busy: boole
       return;
     const cancel = new AbortController();
     controller.current = cancel;
-    onBusy(true);
     setProgress("Opening video…");
     setResult("");
     setError("");
@@ -90,66 +91,63 @@ function OneTake({ disabled, onBusy }: { disabled: boolean; onBusy: (busy: boole
       if (!cancel.signal.aborted) setError(errorText(e));
     } finally {
       setProgress("");
-      onBusy(false);
     }
   }
   return (
-    <details className="group mt-4 rounded-3xl bg-mist" open={progress || result || error ? true : undefined}>
-      <summary className="flex min-h-13 list-none items-center justify-between rounded-3xl px-5 font-display text-base font-bold [&::-webkit-details-marker]:hidden">
-        Filmed it all in one take?
-        <Icon name="down" className="transition-transform group-open:rotate-180" />
-      </summary>
-      <div className="px-5 pb-5">
-      <p className="mb-3 text-sm text-soft">
+    <Dialog open title="Filmed in one take" onClose={close}>
+      <p className="text-soft">
         We’ll listen for your lines and cut the video up. The first time downloads about 80 MB.
       </p>
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2 text-sm font-semibold">
-          Language
-          <select
-            disabled={!!progress}
-            className="min-h-11 rounded-full bg-white px-3 text-base"
-            value={project.language}
-            onChange={(e) => update({ language: e.target.value })}
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <input
-          ref={input}
-          hidden
-          type="file"
-          accept={accept}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) void add(file);
-            e.target.value = "";
-          }}
-        />
-        {progress ? (
-          <Button className="bg-white!" onClick={() => controller.current?.abort()}>Cancel</Button>
-        ) : (
-          <Button className="bg-white!" disabled={disabled} onClick={() => input.current?.click()}>
-            <Icon name="upload" />
-            Upload one take
-          </Button>
-        )}
-      </div>
-      <div role="status" className="mt-3 text-sm font-semibold empty:mt-0">
+      <label className="mt-6 flex items-center justify-between gap-4">
+        Language
+        <select
+          disabled={!!progress}
+          className="min-h-11 rounded-full bg-mist px-4 text-base"
+          value={project.language}
+          onChange={(e) => update({ language: e.target.value })}
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code}>
+              {l.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <input
+        ref={input}
+        hidden
+        type="file"
+        accept={accept}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void add(file);
+          e.target.value = "";
+        }}
+      />
+      <p role="status" className="mt-4 text-sm empty:mt-0">
         {progress || result}
-      </div>
+      </p>
       {error && <Notice tone="error">{error}</Notice>}
-      </div>
-    </details>
+      {progress ? (
+        <Button size="lg" className="mt-6 w-full" onClick={() => controller.current?.abort()}>
+          Cancel
+        </Button>
+      ) : result ? (
+        <Button variant="primary" size="lg" className="mt-6 w-full" onClick={close}>
+          Done
+        </Button>
+      ) : (
+        <Button variant="primary" size="lg" className="mt-6 w-full" onClick={() => input.current?.click()}>
+          <Icon name="upload" />
+          Upload one take
+        </Button>
+      )}
+    </Dialog>
   );
 }
 
 export function ShootStep() {
-  const { project, clips, timeline, update, updateShot, attachClip, removeClip, peek, importing, focusShot, setFocusShot } =
+  const { project, clips, update, updateShot, attachClip, removeClip, peek, importing, focusShot, setFocusShot } =
     useStudio();
   const { cheer, advance: moveOn } = useRewards();
   const list = project.shots;
@@ -163,7 +161,7 @@ export function ShootStep() {
   const [replay, setReplay] = useState(false);
   const [drag, setDrag] = useState(false);
   const [jobs, setJobs] = useState<Record<string, string>>({});
-  const [listening, setListening] = useState(false);
+  const [sheet, setSheet] = useState<"more" | "onetake" | null>(null);
   const queue = useRef(Promise.resolve());
   const input = useRef<HTMLInputElement>(null);
   const target = useRef("");
@@ -204,7 +202,7 @@ export function ShootStep() {
   }
   function upload(id: string, files: File[]) {
     const first = list.find((s) => s.id === id);
-    if (listening || !first || !files.length || jobs[id] === "busy") return;
+    if (!first || !files.length || jobs[id] === "busy") return;
     const i = list.indexOf(first);
     const targets = [
       first,
@@ -227,9 +225,27 @@ export function ShootStep() {
   const full = list.filter(isFilmed).length;
   const busy = jobs[active.id] === "busy";
   const card = active.card && !!active.line.trim();
+  const filled = isFilmed(active);
   const all = full === list.length;
+  /** Picks a thing to do from the sheet, which gets out of the way first. */
+  const then = (act: () => void) => () => {
+    setSheet(null);
+    act();
+  };
   return (
-    <div className="mx-auto flex w-full max-w-2xl grow flex-col">
+    <div
+      className="page"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDrag(true);
+      }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDrag(false);
+        upload(active.id, Array.from(e.dataTransfer.files));
+      }}
+    >
       <input
         hidden
         type="file"
@@ -241,205 +257,167 @@ export function ShootStep() {
           e.target.value = "";
         }}
       />
-      <div className="px-4 md:px-0">
-        <StepHead title="Film it">
-          {all
-            ? "Every shot is in. On to the edit."
-            : full
-              ? `${full} down, ${list.length - full} to go${project.wins?.includes("shoot") ? "" : " to close this arc"}.`
-              : "One line at a time. Retake it as often as you like."}
-        </StepHead>
-      </div>
-      <ol
-        inert={listening}
-        aria-label="Your shots"
-        className="mb-4 flex gap-2.5 overflow-x-auto px-4 pt-2 pb-2 [scrollbar-width:none] md:px-1"
+      <StepHead title="Film it" aside={all ? "All shots filmed" : `${full} of ${list.length}`} />
+      <section
+        key={active.id}
+        aria-label={`Shot ${n}`}
+        className={`relative flex min-h-64 grow animate-rise flex-col overflow-hidden rounded-3xl p-6 md:min-h-96 ${preview ? "bg-stage text-white" : "bg-butter"} ${drag ? "ring-4 ring-ink" : ""}`}
       >
-        {list.map((s, i) => {
-          const clip = s.clipId ? clips.get(s.clipId) : undefined;
-          const filled = isFilmed(s);
-          return (
-            <li key={s.id} className="shrink-0">
-              <button
-                aria-current={s.id === active.id ? "true" : undefined}
-                aria-label={`Shot ${i + 1}, ${filled ? "ready" : jobs[s.id] === "busy" ? "preparing" : "empty"}: ${s.line || clip?.name || "your video"}`}
-                onClick={() => select(s.id)}
-                className={`relative grid h-24 w-[60px] place-items-center rounded-2xl font-display text-2xl font-bold transition-transform aria-[current]:-translate-y-1 aria-[current]:ring-3 aria-[current]:ring-ink ${filled ? "bg-white" : "bg-ink/10 text-umber aria-[current]:bg-white/60"}`}
-              >
-                {jobs[s.id] === "busy" ? (
-                  <span className="spinner size-6!" />
-                ) : clip ? (
-                  <span className="size-full animate-pop overflow-hidden rounded-2xl">
-                    <Poster clip={clip} />
-                  </span>
-                ) : filled ? (
-                  <Icon name="text" size={24} />
-                ) : (
-                  i + 1
-                )}
-                {filled && (
-                  <span className="absolute -right-1.5 -bottom-1.5 grid size-7 animate-pop place-items-center rounded-full border-[3px] border-signal bg-ink text-signal">
-                    <Icon name="check" size={13} />
-                  </span>
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-      <div
-        className={`sheet ${drag ? "ring-4 ring-ink" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDrag(true);
-        }}
-        onDragLeave={() => setDrag(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDrag(false);
-          upload(active.id, Array.from(e.dataTransfer.files));
-        }}
-      >
-        <div inert={listening}>
-          <section
-            key={active.id}
-            aria-label={`Shot ${n}`}
-            className={`relative flex min-h-[32dvh] animate-rise flex-col justify-end overflow-hidden rounded-3xl p-5 md:min-h-80 md:p-7 ${preview ? "bg-stage text-white" : "bg-butter"}`}
-          >
-            {preview && (
-              <>
-                <span className="absolute inset-0">
-                  <Poster clip={preview} />
-                </span>
-                <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-stage/90 via-stage/25 to-transparent" />
-                <button
-                  aria-label="Replay this shot"
-                  className="absolute inset-0 z-10 grid place-items-center pb-16"
-                  onClick={() => setReplay(true)}
-                >
-                  <span className="grid size-16 place-items-center rounded-full bg-signal text-ink ring-4 ring-ink">
-                    <Icon name="play" size={28} />
-                  </span>
-                </button>
-              </>
-            )}
-            <span
-              className={`absolute top-4 left-4 rounded-full px-3.5 py-1 font-display font-bold ${preview ? "bg-signal text-ink" : "bg-white"}`}
-            >
-              Shot {n}
-              {card && " · text card"}
+        {preview && (
+          <>
+            <span className="absolute inset-0">
+              <Poster clip={preview} />
             </span>
-            <p
-              className={`relative mt-12 font-display leading-tight font-bold wrap-anywhere ${preview ? "line-clamp-3 text-xl" : active.line.length > 110 ? "text-2xl" : "text-3xl md:text-4xl"}`}
+            <button
+              aria-label="Replay this shot"
+              className="absolute inset-0 grid place-items-center"
+              onClick={() => setReplay(true)}
             >
-              {active.line || preview?.name || "Add your video"}
-            </p>
-            {active.direction && <p className="relative mt-2 text-sm">{active.direction}</p>}
-          </section>
-          <div aria-live="polite">
-            {list.map((s, i) =>
-              jobs[s.id] && jobs[s.id] !== "busy" ? (
-                <Notice key={s.id} tone="error">
-                  {list.length > 1 && `Shot ${i + 1}: `}
-                  {jobs[s.id]}
-                </Notice>
-              ) : null,
-            )}
-            {busy && (
-              <p className="flex min-h-14 items-center justify-center gap-3 font-display text-lg">
-                <span className="spinner" />
-                Preparing video…
-              </p>
-            )}
-          </div>
-          {!busy && (
-            <>
-              {!card && (
-                <div className="mt-4 flex gap-3 pb-1">
-                  {(active.line || preview) && (
-                    <Button
-                      variant={preview ? "secondary" : "record"}
-                      size="lg"
-                      className="flex-1 px-4!"
-                      onClick={() => setCamera(true)}
-                    >
-                      <Icon name="camera" size={22} />
-                      {preview ? "Retake" : "Record"}
-                    </Button>
-                  )}
-                  <Button
-                    variant={!active.line && !preview ? "primary" : "secondary"}
-                    size="lg"
-                    className="flex-1 px-4!"
-                    onClick={() => pick(active)}
-                  >
-                    <Icon name="upload" size={22} />
-                    Upload
-                  </Button>
-                </div>
-              )}
-              <div className="mt-2 flex justify-center gap-1">
-                {!preview && !card && list.length > 1 && (
-                  <Button
-                    variant="quiet"
-                    onClick={() => {
-                      if (active.line.trim() && !window.confirm("Delete this line from your script?")) return;
-                      const next = nextEmpty(active.id);
-                      update({ shots: peek().shots.filter((s) => s.id !== active.id) });
-                      if (next && next.id !== active.id) select(next.id);
-                    }}
-                  >
-                    <Icon name="trash" />
-                    Delete shot
-                  </Button>
-                )}
-                {preview ? (
-                  <Button
-                    variant="quiet"
-                    className="text-rec"
-                    onClick={() => {
-                      if (window.confirm("Remove this clip?")) removeClip(active.id);
-                    }}
-                  >
-                    <Icon name="trash" />
-                    Remove clip
-                  </Button>
-                ) : (
-                  active.line.trim() && (
-                    <Button
-                      variant={card ? "secondary" : "quiet"}
-                      className={card ? "mt-2" : ""}
-                      onClick={() => {
-                        updateShot(active.id, { card: !active.card });
-                        if (!active.card) applaud();
-                      }}
-                    >
-                      <Icon name={card ? "camera" : "text"} />
-                      {card ? "Film this instead" : "Use a text card"}
-                    </Button>
-                  )
-                )}
-              </div>
-            </>
-          )}
-        </div>
-        {!all && full > 0 && (
-          <p className="mt-1 text-center text-sm text-soft">Move on whenever you like. Empty shots are left out of the reel.</p>
+              <span className="grid size-16 place-items-center rounded-full bg-white text-ink">
+                <Icon name="play" size={26} />
+              </span>
+            </button>
+          </>
         )}
-        <OneTake onBusy={setListening} disabled={Object.values(jobs).includes("busy")} />
-        {timeline.frames > 0 && (
-          <ActionBar>
-            <Button
-              variant={all ? "primary" : "dark"}
-              size="lg"
-              disabled={listening || importing}
-              onClick={() => moveOn("cut")}
-            >
-              Cut it <Icon name="arrow" />
-            </Button>
-          </ActionBar>
+        {!busy && (
+          <IconButton
+            label="More options"
+            variant={preview ? "secondary" : "quiet"}
+            className="absolute! top-3 right-3 z-10"
+            onClick={() => setSheet("more")}
+          >
+            <Icon name="more" size={22} />
+          </IconButton>
+        )}
+        {busy ? (
+          <p className="m-auto flex items-center gap-3">
+            <span className="spinner" />
+            Preparing video…
+          </p>
+        ) : (
+          !preview && (
+            <div className="my-auto">
+              <p className="pr-8 font-display text-[28px] leading-9 font-bold wrap-anywhere">
+                {active.line || "Add your video"}
+              </p>
+              {active.direction && <p className="mt-3 text-sm text-umber">{active.direction}</p>}
+            </div>
+          )
+        )}
+      </section>
+      {list.length > 1 && (
+        <ol
+          aria-label="Your shots"
+          className="-mx-6 mt-4 flex gap-2 overflow-x-auto px-6 py-1 [scrollbar-width:none]"
+        >
+          {list.map((s, i) => {
+            const clip = s.clipId ? clips.get(s.clipId) : undefined;
+            return (
+              <li key={s.id} className="shrink-0">
+                <button
+                  aria-current={s.id === active.id ? "true" : undefined}
+                  aria-label={`Shot ${i + 1}, ${isFilmed(s) ? "ready" : jobs[s.id] === "busy" ? "preparing" : "empty"}: ${s.line || clip?.name || "your video"}`}
+                  onClick={() => select(s.id)}
+                  className={`grid h-16 w-12 place-items-center overflow-hidden rounded-xl text-sm aria-[current]:ring-2 aria-[current]:ring-ink aria-[current]:ring-offset-2 ${isFilmed(s) ? "bg-butter" : "bg-mist text-soft"}`}
+                >
+                  {jobs[s.id] === "busy" ? (
+                    <span className="spinner" />
+                  ) : clip ? (
+                    <span className="size-full animate-pop">
+                      <Poster clip={clip} />
+                    </span>
+                  ) : isFilmed(s) ? (
+                    <Icon name="text" />
+                  ) : (
+                    i + 1
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div aria-live="polite">
+        {list.map((s, i) =>
+          jobs[s.id] && jobs[s.id] !== "busy" ? (
+            <Notice key={s.id} tone="error">
+              {list.length > 1 && `Shot ${i + 1}: `}
+              {jobs[s.id]}
+            </Notice>
+          ) : null,
         )}
       </div>
+      <ActionBar>
+        {filled || (busy && all) ? (
+          <Button variant={all ? "primary" : "secondary"} size="lg" disabled={importing} onClick={() => moveOn("cut")}>
+            Cut it
+          </Button>
+        ) : (
+          <>
+            <Button size="lg" disabled={busy} variant={active.line ? "secondary" : "primary"} onClick={() => pick(active)}>
+              Upload
+            </Button>
+            {active.line && (
+              <Button variant="primary" size="lg" disabled={busy} onClick={() => setCamera(true)}>
+                <span aria-hidden="true" className="size-3 rounded-full bg-rec" />
+                Record
+              </Button>
+            )}
+          </>
+        )}
+      </ActionBar>
+      <Dialog open={sheet === "more"} title={`Shot ${n}`} onClose={() => setSheet(null)}>
+        {filled && !card && <Row icon="camera" label="Retake" onClick={then(() => setCamera(true))} />}
+        {filled && !card && <Row icon="upload" label="Upload another" onClick={then(() => pick(active))} />}
+        {card && (
+          <Row
+            icon="camera"
+            label="Film this instead"
+            onClick={then(() => updateShot(active.id, { card: false }))}
+          />
+        )}
+        {!filled && active.line.trim() && (
+          <Row
+            icon="text"
+            label="Use a text card"
+            onClick={then(() => {
+              updateShot(active.id, { card: true });
+              applaud();
+            })}
+          />
+        )}
+        {list.some((s) => s.line.trim()) && (
+          <Row icon="film" label="I filmed it all in one take" onClick={() => setSheet("onetake")} />
+        )}
+        {!filled && full > 0 && (
+          <Row icon="arrow" label="Cut it without the empty shots" onClick={then(() => moveOn("cut"))} />
+        )}
+        {preview ? (
+          <Row
+            icon="trash"
+            label="Remove clip"
+            danger
+            onClick={then(() => {
+              if (window.confirm("Remove this clip?")) removeClip(active.id);
+            })}
+          />
+        ) : (
+          list.length > 1 && (
+            <Row
+              icon="trash"
+              label="Delete shot"
+              danger
+              onClick={then(() => {
+                if (active.line.trim() && !window.confirm("Delete this line from your script?")) return;
+                const next = nextEmpty(active.id);
+                update({ shots: peek().shots.filter((s) => s.id !== active.id) });
+                if (next && next.id !== active.id) select(next.id);
+              })}
+            />
+          )
+        )}
+      </Dialog>
+      {sheet === "onetake" && <OneTake close={() => setSheet(null)} />}
       {replay && preview && (
         <Dialog open title="Replay" onClose={() => setReplay(false)}>
           <Replay shot={active} clip={preview} />

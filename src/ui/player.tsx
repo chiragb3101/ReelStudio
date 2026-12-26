@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Player, type PlayerState } from "@/core/player";
-import { FPS } from "@/core/types";
 import { useStudio } from "@/state/studio";
-import { Icon, timecode, useErrorText } from "./kit";
+import { Icon, useErrorText } from "./kit";
 
 const IDLE: PlayerState = { playing: false, loading: false, frame: 0 };
 
@@ -48,7 +47,6 @@ export function Monitor({ playback }: { playback: Playback }) {
   const playing = usePlayhead(playback, (s) => s.playing);
   const loading = usePlayhead(playback, (s) => s.loading);
   const muted = usePlayhead(playback, (s) => s.muted);
-  const second = usePlayhead(playback, (s) => Math.floor(s.frame / FPS));
   const { style } = project;
 
   useEffect(() => {
@@ -80,17 +78,17 @@ export function Monitor({ playback }: { playback: Playback }) {
 
   return (
     <div>
-      <div className="relative mx-auto aspect-9/16 h-[34dvh] min-h-44 overflow-hidden rounded-3xl bg-stage shadow-[0_10px_30px_#17150f40] md:h-auto md:w-full md:rounded-[36px]">
+      <div className="relative mx-auto aspect-9/16 h-[40dvh] min-h-44 overflow-hidden rounded-2xl bg-stage md:h-auto md:w-full md:rounded-3xl">
         <canvas ref={canvas} className="size-full" aria-label="Your reel" role="img" />
         <button
           type="button"
           onClick={toggle}
           aria-label={playing ? "Pause" : "Play"}
-          className="absolute inset-0 grid place-items-center"
+          className="absolute inset-0 grid place-items-end justify-center pb-4"
         >
           {!playing && (
-            <span className="grid size-16 place-items-center rounded-full bg-signal text-ink ring-4 ring-ink">
-              <Icon name="play" size={26} />
+            <span className="grid size-12 place-items-center rounded-full bg-white text-ink">
+              <Icon name="play" size={22} />
             </span>
           )}
           {loading && (
@@ -99,9 +97,6 @@ export function Monitor({ playback }: { playback: Playback }) {
             </span>
           )}
         </button>
-        <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-stage/75 px-2 py-0.5 text-xs font-semibold text-white tabular-nums">
-          {timecode(second)} / {timecode(timeline.seconds)}
-        </span>
       </div>
 
       {muted && !error && (

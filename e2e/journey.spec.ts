@@ -32,11 +32,16 @@ async function goTo(page: Page, step: "Film" | "Cut" | "Finish") {
   await expect(page.getByRole("heading", { level: 1, name: `${step} it` })).toBeVisible();
 }
 
+async function useCard(page: Page) {
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("button", { name: "Use a text card" }).click();
+}
+
 /** Play the cut to the end: only a reel that was watched closes the Cut arc. */
 async function watch(page: Page) {
   await page.getByRole("button", { name: /^Shot 1,/ }).click();
   await page.getByRole("button", { name: "Play", exact: true }).click();
-  await expect(page.getByText("You’ve seen every shot. Happy with it?")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Every shot checked").first()).toBeVisible({ timeout: 60_000 });
 }
 
 /** Move on from a step that was not completed: no arc, no celebration. */
@@ -51,10 +56,10 @@ async function make(page: Page) {
   await page.getByRole("dialog", { name: "Reel finished" }).getByRole("button").click({ timeout: 120_000 });
 }
 
-async function upload(page: Page, files: Parameters<FileChooser["setFiles"]>[0]) {
+async function upload(page: Page, files: Parameters<FileChooser["setFiles"]>[0], name = "Upload") {
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    page.getByRole("button", { name: "Upload", exact: true }).first().click(),
+    page.getByRole("button", { name, exact: true }).first().click(),
   ]);
   await chooser.setFiles(files);
 }
@@ -76,8 +81,8 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   await upload(page, [fixture("portrait.mp4"), fixture("landscape.mov")]);
   await expect(page.getByRole("button", { name: /^Shot \d, ready/ })).toHaveCount(2, { timeout: 30_000 });
   await page.getByRole("button", { name: /^Shot 3, empty/ }).click();
-  await page.getByRole("button", { name: "Use a text card" }).click();
-  await expect(page.getByText("All shots filmed")).toBeVisible();
+  await useCard(page);
+  await expect(page.getByText("All shots filmed").first()).toBeVisible();
 
   await goTo(page, "Cut");
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue(HOOK);
@@ -86,8 +91,9 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   await watch(page);
 
   await goTo(page, "Finish");
-  await expect(page.getByRole("textbox", { name: "Title" })).not.toBeEmpty();
+  await page.getByRole("button", { name: /^Post text/ }).click();
   await expect(page.getByRole("textbox", { name: /ready to edit into a post/ })).toHaveValue(new RegExp(HOOK.slice(0, 20)));
+  await page.getByRole("button", { name: "Close dialog" }).click();
   await make(page);
   const button = page.getByRole("button", { name: "Download MP4" });
   await expect(button).toBeVisible();
@@ -110,6 +116,8 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   expect(meanVolume(path, 5.5, 3)).toBeGreaterThan(-35);
   expect(meanVolume(path, seconds - 1.5, 1.2)).toBeLessThan(-70);
 
+  await page.getByRole("button", { name: /^Cover/ }).click();
+  await expect(page.getByRole("textbox", { name: "Title" })).not.toBeEmpty();
   const [cover] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download cover" }).click(),
@@ -176,9 +184,9 @@ test("editing keeps what was made honest", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Camera" })).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Use a text card" }).click();
+  await useCard(page);
   await page.getByRole("button", { name: /^Shot 2, empty/ }).click();
-  await page.getByRole("button", { name: "Use a text card" }).click();
+  await useCard(page);
   await page.getByRole("button", { name: /^Shot 1, ready/ }).click();
 
   // Escape on the win screen stays put, and the arc is not awarded twice.
@@ -192,7 +200,8 @@ test("editing keeps what was made honest", async ({ page }) => {
   const tool = (name: string) => page.getByRole("radio", { name }).or(page.getByRole("button", { name, exact: true })).first();
   await page.getByRole("button", { name: /^Shot 2,/ }).click();
   await tool("Shot").click();
-  await page.getByRole("button", { name: /this shot|film/i }).last().click();
+  await page.getByRole("button", { name: "Film this instead" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Shot 2" })).toBeVisible();
   await skipTo(page, "Cut");
   await skipTo(page, "Finish");
@@ -239,7 +248,8 @@ test("a failed save says so and keeps the footage already stored", async ({ page
       return put.apply(this, args);
     };
   });
-  await upload(page, fixture("landscape.mov"));
+  await page.getByRole("button", { name: "More options" }).click();
+  await upload(page, fixture("landscape.mov"), "Upload another");
   await expect(page.getByText(/save/i).filter({ hasText: /n’t|not|failed/i }).first()).toBeVisible({ timeout: 30_000 });
   expect(await stored()).toEqual(before);
   await page.reload();

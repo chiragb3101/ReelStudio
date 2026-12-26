@@ -276,9 +276,9 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
           playsInline
           className={`absolute inset-x-0 top-[9%] h-[72%] w-full rounded-3xl object-contain ${review ? "" : "invisible"}`}
         />
-        <div className="relative m-3 rounded-3xl bg-stage/80 backdrop-blur-md">
-          <div className="flex min-h-13 items-center justify-between pr-1 pl-3">
-            <span className="rounded-full bg-signal px-3.5 py-1 font-display font-bold text-ink">Shot {n}</span>
+        <div className="relative bg-gradient-to-b from-stage/85 via-stage/60 to-transparent pb-10">
+          <div className="flex min-h-14 items-center justify-between pr-3 pl-6">
+            <span className="text-sm">Shot {n}</span>
             <span role="status" className="font-semibold tabular-nums">
               {phase === "opening"
                 ? "Opening camera…"
@@ -295,9 +295,9 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
           {!review && (
             <div
               key={shot.id}
-              className="max-h-[30dvh] overflow-y-auto px-5 pb-4 text-center wrap-anywhere"
+              className="max-h-[30dvh] overflow-y-auto px-6 text-center wrap-anywhere"
             >
-              <p className="font-display text-[27px] leading-[1.2] font-bold">{shot.line}</p>
+              <p className="font-display text-[28px] leading-9 font-bold">{shot.line}</p>
               {shot.direction && <p className="mt-2 text-sm text-signal">{shot.direction}</p>}
             </div>
           )}
@@ -306,12 +306,12 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
           <div
             key={count}
             role="status"
-            className="relative self-center grid size-40 animate-pop place-items-center rounded-full bg-signal font-display text-8xl font-extrabold text-ink"
+            className="relative self-center grid size-32 animate-pop place-items-center rounded-full bg-signal font-display text-7xl font-bold text-ink"
           >
             {count}
           </div>
         )}
-        <div className="relative m-3 rounded-[32px] bg-stage/80 p-4 backdrop-blur-md">
+        <div className="relative bg-gradient-to-t from-stage/85 via-stage/60 to-transparent p-6 pt-12">
           {silent && (
             <p role="alert" className="mb-2 text-center text-signal">
               We can’t hear you. Check your microphone.
@@ -351,9 +351,11 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
             </div>
           ) : (
             <>
-              <div className="mb-2 flex items-center justify-center gap-2 text-xs font-semibold">
-                <label htmlFor="mic">Mic</label>
-                <meter ref={meter} id="mic" className="w-32" min={0} max={1} />
+              <div className="mb-4 flex justify-center">
+                <label htmlFor="mic" className="sr-only">
+                  Microphone level
+                </label>
+                <meter ref={meter} id="mic" className="h-2 w-24" min={0} max={1} />
               </div>
               <div className="grid grid-cols-[1fr_auto_1fr] items-center justify-items-center">
                 {phase === "countdown" ? (

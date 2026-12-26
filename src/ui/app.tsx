@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { exportProblem } from "@/core/export";
 import { projectTitle } from "@/core/project";
 import { STEPS, type Project, type Step } from "@/core/types";
@@ -61,28 +61,12 @@ function Reels({ close }: { close: () => void }) {
         </>
       ) : (
         <>
-          <div className="rounded-3xl bg-signal p-5">
-            <p className="flex items-baseline gap-2.5">
-              <span className="font-display text-6xl leading-none font-black tabular-nums">{count}</span>
-              <span className="font-display text-xl font-bold">{count === 1 ? "reel finished" : "reels finished"}</span>
+          {count > 0 && (
+            <p className="-mt-2 mb-4 text-soft">
+              {count} finished. {next - count} more to reach {next}.
             </p>
-            <div className="mt-4 h-2 overflow-hidden rounded-full bg-ink/15">
-              <div
-                className="h-full rounded-full bg-ink"
-                style={{ width: `${(count / next) * 100}%` }}
-              />
-            </div>
-            <p className="mt-2 text-sm text-umber">
-              {next - count} more to reach {next}
-            </p>
-          </div>
-          <Button
-            variant="dark"
-            size="lg"
-            className="mt-4 mb-2 w-full"
-            onClick={() => void startProject().then(close)}
-          >
-            <Icon name="plus" />
+          )}
+          <Button variant="primary" size="lg" className="mb-2 w-full" onClick={() => void startProject().then(close)}>
             New reel
           </Button>
           {!list?.length && !error && (
@@ -90,11 +74,11 @@ function Reels({ close }: { close: () => void }) {
               {list ? "Your saved reels will appear here." : "Loading…"}
             </p>
           )}
-          <ul className="mt-3 grid gap-2">
+          <ul className="mt-2 divide-y divide-rule">
             {list?.map((p) => (
-              <li key={p.id} className="flex items-center gap-1 rounded-3xl bg-mist pr-1">
+              <li key={p.id} className="flex items-center">
                 <button
-                  className="min-w-0 flex-1 rounded-3xl py-3 pl-4 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-4 rounded-2xl py-3 text-left"
                   onClick={async () => {
                     try {
                       await openProject(p.id);
@@ -104,21 +88,21 @@ function Reels({ close }: { close: () => void }) {
                     }
                   }}
                 >
-                  <span className="line-clamp-2 leading-snug font-semibold wrap-anywhere">{projectTitle(p)}</span>
-                  <span className="mt-1.5 flex items-center gap-1 text-sm text-soft">
-                    <Ring done={p.wins ?? []} width={16} className="size-5 text-ink" />
-                    <span className="ml-1.5">
+                  <Ring done={p.wins ?? []} width={14} className="size-8" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{projectTitle(p)}</span>
+                    <span className="block text-sm text-soft">
                       {p.id === project.id ? "Open now" : new Date(p.updatedAt).toLocaleDateString()}
                     </span>
                   </span>
                 </button>
-                <IconButton label={`Delete ${projectTitle(p)}`} onClick={() => setDeleting(p)}>
+                <IconButton className="-mr-3 text-soft" label={`Delete ${projectTitle(p)}`} onClick={() => setDeleting(p)}>
                   <Icon name="trash" />
                 </IconButton>
               </li>
             ))}
           </ul>
-          <div className="mt-3">
+          <div className="mt-2 border-t border-rule pt-3">
             <Toggle
               label="Sounds"
               checked={sound}
@@ -225,70 +209,51 @@ function Shell() {
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-17 max-w-[1080px] items-center gap-2.5 px-4 md:h-20 md:gap-8">
-          <span className="flex items-center gap-2.5 font-display text-xl max-[379px]:sr-only font-black tracking-tight">
+        <div className="mx-auto flex h-16 max-w-lg items-center gap-4 pr-3 pl-6 md:h-20 md:max-w-4xl md:gap-10 md:px-6">
+          <span className="max-md:sr-only">
             <Logo />
-            <span className="max-md:sr-only">ReelStudio</span>
+            <span className="sr-only">ReelStudio</span>
           </span>
-          <nav aria-label="Steps" className="flex-1 md:mx-auto md:max-w-xl">
-            <ol className="flex items-start">
-              {STEPS.map((s, i) => {
-                const current = step === s;
-                const won = wins.includes(s);
-                return (
-                  <Fragment key={s}>
-                    {i > 0 && (
-                      <li
-                        aria-hidden="true"
-                        className={`mt-[18px] h-1 min-w-1 flex-1 rounded-full transition-colors duration-500 ${wins.includes(STEPS[i - 1]) ? "bg-ink" : "bg-ink/20"}`}
-                      />
-                    )}
-                    <li>
-                      <button
-                        type="button"
-                        aria-current={current ? "step" : undefined}
-                        onClick={() => go(s)}
-                        className="grid min-h-12 w-13 content-start justify-items-center gap-0.5 rounded-2xl pt-1.5"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`grid size-7 place-items-center rounded-full font-display text-sm font-extrabold ${
-                            won ? "bg-ink text-signal" : current ? "bg-white" : "bg-ink/10 text-umber"
-                          } ${current ? "ring-3 ring-white" : ""}`}
-                        >
-                          {won ? <Icon name="check" size={15} /> : i + 1}
-                        </span>
-                        <span className={`text-xs ${current ? "font-extrabold" : "font-medium text-umber"}`}>{NAMES[s]}</span>
-                        {won && <span className="sr-only">, done</span>}
-                      </button>
-                    </li>
-                  </Fragment>
-                );
-              })}
+          <nav aria-label="Steps" className="flex-1 md:mx-auto md:max-w-md">
+            <ol className="flex gap-2">
+              {STEPS.map((s) => (
+                <li key={s} className="flex-1">
+                  <button
+                    type="button"
+                    aria-current={step === s ? "step" : undefined}
+                    onClick={() => go(s)}
+                    className={`block min-h-11 w-full text-left text-sm ${step === s ? "font-semibold" : "text-soft"}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`mb-2 block h-1 rounded-full transition-colors duration-500 ${wins.includes(s) ? "bg-ink" : step === s ? "bg-signal" : "bg-rule"}`}
+                    />
+                    {NAMES[s]}
+                    {wins.includes(s) && <span className="sr-only">, done</span>}
+                  </button>
+                </li>
+              ))}
             </ol>
           </nav>
-          <span role="status" className="flex items-center text-sm text-umber max-md:sr-only">
+          <span role="status" className="sr-only">
             {saveState === "saved" ? "Saved on this device" : saveState === "saving" ? "Saving…" : null}
           </span>
           <IconButton
             label="My reels"
-            variant="dark"
-            className="md:ml-0"
             onClick={() => {
               setLocked(undefined);
               setMenu("reels");
             }}
           >
-            <Icon name="film" size={20} />
+            <Icon name="film" size={22} />
           </IconButton>
         </div>
       </header>
-      <main ref={main} className="mx-auto flex w-full max-w-[1080px] grow flex-col pt-1 md:px-4 md:pt-6 md:pb-10">
-        <div className="px-4 empty:hidden md:px-0">
+      <main ref={main} className="flex w-full grow flex-col pt-4 md:pt-8 md:pb-12">
+        <div className="mx-auto w-full max-w-lg px-6 empty:hidden">
           {warning && <Notice tone="error">{warning}</Notice>}
           {saveState === "failed" && <Notice tone="error">Couldn’t save. Keep this tab open.</Notice>}
           {notice && (
-            <div className="rounded-3xl bg-white p-1 [&>div]:my-0">
               <Notice
                 tone="info"
                 action={
@@ -299,10 +264,8 @@ function Shell() {
               >
                 {notice}
               </Notice>
-            </div>
           )}
           {locked && lockReason(locked) && (
-            <div className="rounded-3xl bg-white p-1 [&>div]:my-0">
               <Notice
                 tone="info"
                 action={
@@ -313,7 +276,6 @@ function Shell() {
               >
                 {lockReason(locked)}
               </Notice>
-            </div>
           )}
         </div>
         <StepView key={id} />

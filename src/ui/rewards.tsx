@@ -110,14 +110,14 @@ function WinScreen({ win, next, close }: { win: Win; next: () => void; close: ()
       className="m-0 h-dvh max-h-none w-full max-w-none overflow-x-hidden bg-signal text-ink"
     >
       <div className="mx-auto flex min-h-full max-w-md flex-col px-6 pt-[max(28px,env(safe-area-inset-top))] pb-[calc(20px+env(safe-area-inset-bottom))]">
-        <div className="flex flex-1 flex-col items-center justify-center gap-8">
+        <div className="flex flex-1 flex-col items-center justify-center gap-10">
           <div className="relative grid place-items-center">
             <span aria-hidden="true" className={`ring-pulse absolute rounded-full border-2 border-ink ${ring}`} />
             <Ring done={win.wins} closing={win.step} width={8} className={ring}>
               {win.reel ? (
                 <ReelInRing blob={win.reel.blob} />
               ) : (
-                <span className="font-display text-7xl font-black tracking-tight tabular-nums">
+                <span className="font-display text-6xl font-bold tabular-nums">
                   {win.wins.length}
                   <span className="text-ink/35">/4</span>
                 </span>
@@ -125,16 +125,16 @@ function WinScreen({ win, next, close }: { win: Win; next: () => void; close: ()
             </Ring>
           </div>
           <div className="animate-rise text-center [animation-delay:300ms]">
-            <h2 className="font-display text-[2.75rem] leading-none font-black tracking-tight">{win.headline}</h2>
-            <p className="mt-2.5 text-lg text-umber">{win.detail}</p>
+            <h2 className="font-display text-4xl leading-none font-bold">{win.headline}</h2>
+            {win.detail && <p className="mt-3 text-umber">{win.detail}</p>}
           </div>
-          <dl className="flex w-full animate-rise justify-center divide-x-2 divide-ink/12 [animation-delay:420ms]">
+          <dl className="flex w-full animate-rise justify-center [animation-delay:420ms]">
             {win.stats.map((s) => (
               <div key={s.label} className="flex flex-1 flex-col-reverse text-center">
                 <dt className="mt-1 text-sm text-umber">{s.label}</dt>
-                <dd className="h-9 font-display text-4xl leading-9 font-black tabular-nums">
+                <dd className="font-display text-[28px] leading-9 font-bold tabular-nums">
                   <CountUp value={s.value} />
-                  {s.unit && <span className="text-xl leading-none">{s.unit}</span>}
+                  {s.unit && <span>{s.unit}</span>}
                 </dd>
               </div>
             ))}
@@ -142,7 +142,6 @@ function WinScreen({ win, next, close }: { win: Win; next: () => void; close: ()
         </div>
         <Button autoFocus variant="dark" size="lg" className="mt-8 w-full" onClick={next}>
           {label}
-          <Icon name={win.to ? "arrow" : "play"} />
         </Button>
       </div>
     </dialog>
@@ -176,7 +175,7 @@ function Toast({ text }: { text: string }) {
     >
       <p
         role="status"
-        className="toast absolute bottom-[calc(176px+env(safe-area-inset-bottom))] left-1/2 md:bottom-12 flex w-max max-w-[92vw] animate-toast items-center gap-3 rounded-full bg-ink py-2.5 pr-6 pl-2.5 font-display text-base font-bold text-white shadow-[0_8px_24px_#17150f40]"
+        className="toast absolute bottom-[calc(112px+env(safe-area-inset-bottom))] left-1/2 md:bottom-12 flex w-max max-w-[92vw] animate-toast items-center gap-3 rounded-full bg-ink py-2.5 pr-6 pl-2.5 font-semibold text-white shadow-[0_8px_24px_#17150f26]"
       >
         <span className="grid size-8 place-items-center rounded-full bg-signal text-ink">
           <Icon name="check" size={17} />
@@ -210,13 +209,6 @@ function complete(step: Step, project: Project): boolean {
   return false;
 }
 
-const DETAILS: Record<Step, string> = {
-  write: "Next, film it one line at a time.",
-  shoot: "Your shots are already joined up.",
-  cut: "Next, turn it into a video.",
-  finish: "",
-};
-
 export function RewardsProvider({ children }: { children: ReactNode }) {
   const { peek, timeline, update, setStep } = useStudio();
   const [win, setWin] = useState<Win | null>(null);
@@ -239,7 +231,7 @@ export function RewardsProvider({ children }: { children: ReactNode }) {
       // A finished file means every step behind it is settled, whichever way it got there.
       const wins = STEPS.filter((s) => step === "finish" || s === step || project.wins?.includes(s));
       const stats = statsFor(step, project, timeline.segments.length, timeline.seconds);
-      let detail = DETAILS[step];
+      let detail = "";
       if (step === "finish") {
         const before = finishedReels().length;
         const count = addFinished(project.id);

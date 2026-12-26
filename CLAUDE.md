@@ -13,7 +13,7 @@ ReelStudio turns a script into a captioned vertical MP4, in the browser. Read RE
 - Throw `UserError` for anything the person can act on; its message is shown as is.
 - Never show canned text as AI output, and never run model output as code.
 - Reference a clip from a shot before awaiting, or `forgetUnused` in `src/state/studio.tsx` drops it.
-- Design for a 390px phone first, then check desktop. Yellow, white and near-black; soft shapes, no hard boxes. Progress feels like closing rings: the four-arc ring in `src/ui/ring.tsx` and real numbers. No mascots, faces, stickers, cartoon icons or confetti.
+- Design for a 390px phone first, then check desktop. White page, near-black text; yellow only for the main button, the current step and the win screens. One main action per screen, at the bottom; anything secondary goes in a sheet (`Dialog` with `Row`s in `src/ui/kit.tsx`). Adding something to a screen means taking something off it. Progress feels like closing rings: `src/ui/ring.tsx` and real numbers. No mascots, faces, stickers, cartoon icons or confetti.
 - A step closes its arc once per reel, and only when it is complete (`complete` in `src/ui/rewards.tsx`): a line written, every shot filled, every shot watched. People may move on without it. A finished file closes all four.
 - Footage and project are saved together by `saveReel` in `src/core/db.ts`; old footage goes only when the new save lands. A tab that is behind another tab never overwrites it: its version becomes a separate reel.
 - Anything that opens over a step uses `useBackGuard` (`src/ui/kit.tsx`), so the browser's Back closes it first.

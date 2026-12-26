@@ -104,10 +104,6 @@ export function Trim({
 
   return (
     <div>
-      <div className="mb-2 flex justify-between text-sm">
-        <span className="font-semibold">Trim</span>
-        <span className="font-semibold tabular-nums">{(shot.trimEnd - shot.trimStart).toFixed(1)}s</span>
-      </div>
       <div className="px-2">
         <div ref={track} className="relative h-18 rounded-2xl bg-mist">
           <div
@@ -129,6 +125,7 @@ export function Trim({
           {handle("end")}
         </div>
       </div>
+      <p className="mt-2 text-center text-sm text-soft tabular-nums">{(shot.trimEnd - shot.trimStart).toFixed(1)}s</p>
     </div>
   );
 }
