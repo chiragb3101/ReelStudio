@@ -1,0 +1,194 @@
+import {
+  ALL_FORMATS,
+  AudioBufferSink,
+  BlobSource,
+  BufferTarget,
+  CanvasSink,
+  Conversion,
+  Input,
+  Mp4OutputFormat,
+  Output,
+} from "mediabunny";
+import { newId } from "./project";
+import type { Clip } from "./types";
+
+/** An error whose message is written for the person using the app. */
+export class UserError extends Error {}
+
+const MAX_CLIP_BYTES = 2 * 1024 ** 3;
+const MAX_CLIP_SECONDS = 15 * 60;
+
+export function openInput(blob: Blob): Input {
+  return new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+}
+
+/**
+ * Browser recordings lack a duration and an index, which makes them slow or
+ * impossible to seek. Repackage them without re-encoding.
+ */
+async function repackage(blob: Blob): Promise<Blob> {
+  const input = openInput(blob);
+  try {
+    const target = new BufferTarget();
+    const conversion = await Conversion.init({
+      input,
+      output: new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target }),
+    });
+    if (!conversion.isValid || conversion.discardedTracks.length > 0) return blob;
+    await conversion.execute();
+    return target.buffer ? new Blob([target.buffer], { type: "video/mp4" }) : blob;
+  } catch {
+    return blob;
+  } finally {
+    input.dispose();
+  }
+}
+
+async function toJpeg(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<Blob | null> {
+  if (canvas instanceof HTMLCanvasElement) {
+    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+  }
+  return canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+}
+
+/** Check that a file can really be edited and exported here, before it is accepted. */
+export async function importClip(
+  file: Blob,
+  options: { projectId: string; name: string; recorded: boolean },
+): Promise<Clip> {
+  if (file.size === 0) {
+    throw new UserError("That video is empty. Try recording or choosing it again.");
+  }
+  if (file.size > MAX_CLIP_BYTES) {
+    throw new UserError("That video is over 2 GB. Trim it on your device first, then add it here.");
+  }
+  const blob = options.recorded ? await repackage(file) : file;
+  const input = openInput(blob);
+  try {
+    const video = await input.getPrimaryVideoTrack().catch(() => {
+      throw new UserError("This file isn't a video we can read. MP4, MOV and WebM all work.");
+    });
+    if (!video) throw new UserError("There's no picture in this file. Choose a video instead.");
+    if (!(await video.canDecode())) {
+      const codec = await video.getCodec();
+      throw new UserError(
+        codec === "hevc"
+          ? "This browser can't open HEVC video, the iPhone's “High Efficiency” format. Open ReelStudio in Safari or Chrome, or set iPhone Settings › Camera › Formats to “Most Compatible” and film again."
+          : "This browser can't open this kind of video. Try Chrome or Safari, or save the clip as an MP4 (H.264) and add it again.",
+      );
+    }
+    const duration = await video.computeDuration();
+    if (!(duration > 0.2)) {
+      throw new UserError("That clip is too short to use. Hold the shot for at least a second.");
+    }
+    if (duration > MAX_CLIP_SECONDS) {
+      throw new UserError("That video is over 15 minutes. Trim it on your device first.");
+    }
+    const audio = await input.getPrimaryAudioTrack();
+    const width = await video.getDisplayWidth();
+    const height = await video.getDisplayHeight();
+
+    let poster: Blob | null = null;
+    const frame = await grabFrame(blob, Math.min(0.5, duration / 2), 320);
+    if (!frame) throw new UserError("We couldn't read a picture from this clip. Try another file.");
+    poster = await toJpeg(frame);
+
+    return {
+      id: newId(),
+      projectId: options.projectId,
+      blob,
+      name: options.name,
+      duration,
+      width,
+      height,
+      hasAudio: audio !== null,
+      poster,
+    };
+  } catch (e) {
+    if (e instanceof UserError) throw e;
+    console.error(e);
+    throw new UserError("We couldn't open that video. It may be damaged; try another copy.");
+  } finally {
+    input.dispose();
+  }
+}
+
+/** One frame of a clip, upright, scaled to the given width. */
+export async function grabFrame(
+  blob: Blob,
+  time: number,
+  width?: number,
+): Promise<HTMLCanvasElement | OffscreenCanvas | null> {
+  const input = openInput(blob);
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) return null;
+    const first = await track.getFirstTimestamp();
+    const sink = new CanvasSink(track, width ? { width } : {});
+    const found = await sink.getCanvas(Math.max(first, time));
+    return found?.canvas ?? null;
+  } finally {
+    input.dispose();
+  }
+}
+
+/** Decode [start, end) of a clip's audio, resampled. Silence where there is none. */
+export async function readAudio(
+  blob: Blob,
+  start: number,
+  frames: number,
+  sampleRate: number,
+  channels: number,
+): Promise<AudioBuffer> {
+  const mix = new OfflineAudioContext(channels, frames, sampleRate);
+  const end = start + frames / sampleRate;
+  const place = (buffer: AudioBuffer, timestamp: number) => {
+    const node = mix.createBufferSource();
+    node.buffer = buffer;
+    node.connect(mix.destination);
+    const at = timestamp - start;
+    if (at >= 0) node.start(at);
+    else if (-at < buffer.duration) node.start(0, -at);
+  };
+
+  const input = openInput(blob);
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (track) {
+      if (await track.canDecode()) {
+        for await (const { buffer, timestamp } of new AudioBufferSink(track).buffers(start, end)) {
+          place(buffer, timestamp);
+        }
+      } else {
+        // Safari before 26 has no AudioDecoder, but Web Audio can still read the file.
+        const probe = new OfflineAudioContext(channels, 1, sampleRate);
+        let whole: AudioBuffer;
+        try {
+          whole = await probe.decodeAudioData(await blob.arrayBuffer());
+        } catch {
+          throw new UserError(
+            "This browser can't read the sound in one of your clips. Try Chrome or a newer Safari.",
+          );
+        }
+        place(whole, 0);
+      }
+    }
+  } finally {
+    input.dispose();
+  }
+  return mix.startRendering();
+}
+
+/** Peak levels for drawing a waveform, 0 to 1. */
+export function waveform(samples: Float32Array, bars: number): number[] {
+  const size = Math.max(1, Math.floor(samples.length / bars));
+  const peaks = Array.from({ length: bars }, (_, b) => {
+    let peak = 0;
+    for (let i = b * size; i < Math.min(samples.length, (b + 1) * size); i += 4) {
+      peak = Math.max(peak, Math.abs(samples[i]));
+    }
+    return peak;
+  });
+  const max = Math.max(...peaks, 0.05);
+  return peaks.map((p) => p / max);
+}

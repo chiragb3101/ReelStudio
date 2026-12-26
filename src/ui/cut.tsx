@@ -1,0 +1,520 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { retime, wordsWithin } from "@/core/captions";
+import { captionByHand, LANGUAGES } from "@/core/listen";
+import type { Segment } from "@/core/timeline";
+import { FPS, MAX_REEL_SECONDS, type CaptionLook, type Shot, type Word } from "@/core/types";
+import { useStudio } from "@/state/studio";
+import {
+  ActionBar,
+  Button,
+  Icon,
+  Notice,
+  Poster,
+  Row,
+  Segmented,
+  Slider,
+  StepHead,
+  timecode,
+  Toggle,
+} from "./kit";
+import { Monitor, usePlayback, usePlayhead, type Playback } from "./player";
+import { useRewards } from "./rewards";
+import { Trim } from "./trim";
+import { useListening } from "./use-listening";
+
+const ACCENTS = [
+  { value: "#FFDC32", name: "Yellow" },
+  { value: "#7CF29C", name: "Green" },
+  { value: "#7FD4FF", name: "Blue" },
+  { value: "#FF9BC2", name: "Pink" },
+  { value: "#FFFFFF", name: "White" },
+];
+
+function Filmstrip({
+  playback,
+  selected,
+  onSelect,
+}: {
+  playback: Playback;
+  selected: string | undefined;
+  onSelect: (s: Segment) => void;
+}) {
+  const { timeline, clips } = useStudio();
+  const frame = usePlayhead(playback, (s) => s.frame);
+  const strip = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const list = strip.current;
+    const item = list?.querySelector<HTMLElement>("[aria-current]");
+    if (list && item) {
+      list.scrollTo({ left: item.offsetLeft - list.clientWidth / 2 + item.clientWidth / 2, behavior: "smooth" });
+    }
+  }, [selected]);
+  return (
+    <ol ref={strip} aria-label="Shots in your reel" className="relative -mx-6 flex gap-1 overflow-x-auto px-6 py-1 [scrollbar-width:none]">
+      {timeline.segments.map((s) => {
+        const clip = s.shot.clipId ? clips.get(s.shot.clipId) : undefined;
+        const at = (frame - s.startFrame) / s.frames;
+        const active = s.shot.id === selected;
+        return (
+          <li key={s.shot.id} className="min-w-14 shrink-0" style={{ flexGrow: s.frames, flexBasis: `${s.frames / 3}px` }}>
+            <button
+              type="button"
+              aria-current={active ? "true" : undefined}
+              aria-label={`Shot ${s.index + 1}, ${(s.frames / FPS).toFixed(1)} seconds: ${s.shot.line || "no script"}`}
+              onClick={() => onSelect(s)}
+              className="relative block h-12 w-full overflow-hidden rounded-xl aria-[current]:ring-2 aria-[current]:ring-ink md:h-16"
+            >
+              {clip ? (
+                <span className="flex h-full">
+                  {Array.from({ length: Math.max(1, Math.round(s.frames / 45)) }, (_, i) => (
+                    <span key={i} className="h-full min-w-12 flex-1">
+                      <Poster clip={clip} />
+                    </span>
+                  ))}
+                </span>
+              ) : (
+                <span className="grid h-full place-items-center overflow-hidden bg-butter px-2 text-xs leading-tight">
+                  <span className="line-clamp-2">{s.shot.line}</span>
+                </span>
+              )}
+              {at >= 0 && at < 1 && (
+                <span className="absolute inset-y-0 w-0.5 bg-white shadow-[0_0_0_1px_#17150f]" style={{ left: `${at * 100}%` }} />
+              )}
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function CaptionText({ shot }: { shot: Shot }) {
+  const { clips, updateShot } = useStudio();
+  const shown = wordsWithin(shot.captions?.words ?? [], shot.trimStart, shot.trimEnd);
+  const text = shown.map((w) => w.text).join(" ");
+  // While typing, keep re-timing from the words as they were, so edits do not compound.
+  const [draft, setDraft] = useState<{ text: string; base: Word[] } | null>(null);
+  const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
+  if (!clip) return null;
+
+  const change = async (next: string, base: Word[]) => {
+    setDraft({ text: next, base });
+    if (base.length) {
+      updateShot(shot.id, (s) => {
+        const all = s.captions?.words ?? [];
+        const inside = wordsWithin(all, s.trimStart, s.trimEnd);
+        const outside = all.filter((w) => !inside.includes(w));
+        const words = [
+          ...outside.filter((w) => w.end <= s.trimStart + 0.05),
+          ...retime(base, next),
+          ...outside.filter((w) => w.end > s.trimStart + 0.05),
+        ];
+        return { captions: { words, source: "edited", line: s.line } };
+      });
+      return;
+    }
+    const captions = await captionByHand(clip, next, { start: shot.trimStart, end: shot.trimEnd });
+    updateShot(shot.id, { captions });
+  };
+
+  return (
+    <label>
+      <span className="sr-only">Captions</span>
+      <textarea
+        rows={3}
+        value={draft?.text ?? text}
+        placeholder="No words heard. Type some to show them on screen."
+        onFocus={() => setDraft({ text, base: shown })}
+        onChange={(e) => void change(e.target.value, draft?.base ?? shown)}
+        onBlur={() => setDraft(null)}
+        className="field resize-none"
+      />
+    </label>
+  );
+}
+
+type Tool = "words" | "trim" | "shot";
+
+/** Keeps an emptied card in the reel while it is being retyped. */
+function CardText({ shot }: { shot: Shot }) {
+  const { updateShot } = useStudio();
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label>
+      <span className="sr-only">Text on the card</span>
+      <textarea
+        rows={3}
+        value={draft ?? shot.line}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          if (e.target.value.trim()) updateShot(shot.id, { line: e.target.value });
+        }}
+        onBlur={() => setDraft(null)}
+        className="field resize-none"
+      />
+    </label>
+  );
+}
+
+function ShotPanel({
+  tool,
+  shot,
+  onTrim,
+  onMove,
+}: {
+  onMove: () => void;
+  tool: Tool;
+  shot: Shot;
+  onTrim: (edge: "start" | "end") => void;
+}) {
+  const { clips, project, update, updateShot, setStep, setFocusShot } = useStudio();
+  const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
+  const at = project.shots.findIndex((s) => s.id === shot.id);
+  const filmed = (s: Shot) => (s.clipId && clips.has(s.clipId)) || s.card;
+  const swap = (by: 1 | -1) => {
+    // Step over shots that are not in the cut, so one press always moves it visibly.
+    let to = at + by;
+    while (project.shots[to] && !filmed(project.shots[to])) to += by;
+    if (!project.shots[to]) return;
+    const shots = [...project.shots];
+    const [moved] = shots.splice(at, 1);
+    shots.splice(to, 0, moved);
+    onMove();
+    update({ shots });
+  };
+  const others = project.shots.filter(filmed);
+  const landscape = clip && clip.width / clip.height > 9 / 16 + 0.02;
+  const tall = clip && clip.width / clip.height < 9 / 16 - 0.02;
+
+  if (tool === "words")
+    return clip ? (
+      <CaptionText shot={shot} />
+    ) : (
+      <CardText shot={shot} />
+    );
+  if (tool === "trim")
+    return clip ? (
+      <Trim
+        key={clip.id}
+        clip={clip}
+        shot={shot}
+        onChange={(patch, edge) => {
+          updateShot(shot.id, patch);
+          onTrim(edge);
+        }}
+      />
+    ) : (
+      <p className="py-4 text-center text-soft">Text cards time themselves.</p>
+    );
+  return (
+    <div className="grid gap-4">
+      {clip && (landscape || tall) && (
+        <div className="grid gap-3">
+          <Segmented
+            label="Framing"
+            value={shot.framing}
+            options={[
+              { value: "fill", label: "Fill the screen" },
+              { value: "fit", label: "Show it all" },
+            ]}
+            onChange={(framing) => updateShot(shot.id, { framing })}
+          />
+          {shot.framing === "fill" && (
+            <Slider
+              label={landscape ? "Slide left or right" : "Slide up or down"}
+              value={shot.focus}
+              min={0}
+              max={1}
+              step={0.01}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(focus) => updateShot(shot.id, { focus })}
+            />
+          )}
+        </div>
+      )}
+      <div>
+        {others[0]?.id !== shot.id && <Row icon="back" label="Move earlier" onClick={() => swap(-1)} />}
+        {others.at(-1)?.id !== shot.id && <Row icon="arrow" label="Move later" onClick={() => swap(1)} />}
+        <Row
+          icon="camera"
+          label={clip ? "Film or replace this shot" : "Film this instead"}
+          onClick={() => {
+            setFocusShot(shot.id);
+            setStep("shoot");
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) {
+  const { project, update } = useStudio();
+  const { style } = project;
+  const set = (patch: Partial<typeof style>) => update((p) => ({ style: { ...p.style, ...patch } }));
+  return (
+    <div className="grid gap-4">
+      <Toggle label="Show captions" checked={style.captionsOn} onChange={(captionsOn) => set({ captionsOn })} />
+      {style.captionsOn && (
+        <Segmented<CaptionLook>
+          label="Caption style"
+          value={style.look}
+          options={[
+            { value: "marker", label: "Marker" },
+            { value: "block", label: "Block" },
+            { value: "plain", label: "Plain" },
+          ]}
+          onChange={(look) => set({ look })}
+        />
+      )}
+      <fieldset className="flex items-center justify-between">
+        <legend className="sr-only">Colour</legend>
+        <span aria-hidden="true">Colour</span>
+        <div className="-mr-1.5 flex">
+          {ACCENTS.map((a) => (
+            <label key={a.value} title={a.name} className="grid size-11 cursor-pointer place-items-center">
+              <input
+                type="radio"
+                name="accent"
+                className="peer sr-only"
+                checked={style.accent === a.value}
+                onChange={() => set({ accent: a.value })}
+                aria-label={a.name}
+              />
+              <span
+                style={{ background: a.value }}
+                className="size-7 rounded-full border border-soft/50 peer-checked:ring-2 peer-checked:ring-ink peer-checked:ring-offset-2 peer-focus-visible:outline-3 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-[#1861bb]"
+              />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <details className="group">
+        <summary className="flex min-h-11 list-none items-center justify-between rounded-xl [&::-webkit-details-marker]:hidden">
+          Fine-tune
+          <Icon name="down" className="text-soft transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="grid gap-4 pt-3">
+          {style.captionsOn && (
+            <>
+              <Slider
+                label="Caption height"
+                value={1 - style.captionY}
+                min={0.15}
+                max={0.85}
+                step={0.01}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => set({ captionY: 1 - v })}
+              />
+              <Slider
+                label="Caption size"
+                value={style.captionScale}
+                min={0.7}
+                max={1.5}
+                step={0.05}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(captionScale) => set({ captionScale })}
+              />
+              <label className="flex items-center justify-between gap-4">
+                Spoken language
+                <select
+                  value={project.language}
+                  onChange={(e) => update({ language: e.target.value })}
+                  className="min-h-11 rounded-full bg-mist px-4 text-base"
+                >
+                  {LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button disabled={busy} onClick={onListen}>
+                Match captions to my voice
+              </Button>
+            </>
+          )}
+          <Toggle label="Zoom in on every other shot" checked={style.punchIn} onChange={(punchIn) => set({ punchIn })} />
+        </div>
+      </details>
+    </div>
+  );
+}
+
+export function CutStep() {
+  const { project, clips, timeline, setStep, update } = useStudio();
+  const { cheer, advance } = useRewards();
+  const [tool, setTool] = useState<Tool | "style">("words");
+  const playback = usePlayback();
+  const { status, finished, refresh, run, cancel } = useListening();
+  const segments = timeline.segments;
+  const atPlayhead = usePlayhead(
+    playback,
+    (p) => segments.find((s) => p.frame >= s.startFrame && p.frame < s.startFrame + s.frames)?.shot.id,
+  );
+  const selected = segments.find((s) => s.shot.id === atPlayhead) ?? segments[0];
+  const seen = project.checked ?? [];
+  const current = useRef<Segment | undefined>(undefined);
+  // A shot counts as checked once it has been played past its middle.
+  useEffect(
+    () => {
+      const stop = playback.subscribe(() => {
+        const { playing, frame } = playback.state;
+        const s = segments.find((x) => frame >= x.startFrame && frame < x.startFrame + x.frames);
+        if (!playing || !s || frame < s.startFrame + s.frames / 2 || current.current === s) return;
+        current.current = s;
+        update(({ checked: ids = [] }) => (ids.includes(s.shot.id) ? {} : { checked: [...ids, s.shot.id] }));
+      });
+      return () => void stop();
+    },
+    [playback, segments, update],
+  );
+  const checked = segments.filter((s) => seen.includes(s.shot.id)).length;
+  const watched = segments.length > 0 && checked === segments.length;
+  const cheered = useRef(watched);
+  useEffect(() => {
+    if (!watched || cheered.current) return;
+    cheered.current = true;
+    cheer("Every shot checked");
+  }, [watched, cheer]);
+  const pending = useRef<{ id: string; edge: "start" | "end" } | null>(null);
+
+  // After a trim lands on the timeline, show the frame at the edge being moved.
+  useEffect(() => {
+    const p = pending.current;
+    const s = p && timeline.segments.find((x) => x.shot.id === p.id);
+    pending.current = null;
+    if (p && s) playback.player?.seek(p.edge === "start" ? s.startFrame : s.startFrame + s.frames - 1);
+  }, [timeline, playback]);
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    // About 80 MB on first use: fine on a computer, a choice on a phone.
+    const phone = window.matchMedia("(pointer: coarse)").matches;
+    void refresh()
+      .catch(() => undefined)
+      .then(() => {
+        if (!phone) return run((s) => !s.captions || s.captions.source === "estimated");
+      });
+  }, [refresh, run]);
+
+  const rough =
+    !finished &&
+    project.shots.some(
+      (s) =>
+        s.clipId &&
+        clips.get(s.clipId)?.hasAudio &&
+        (!s.captions || s.captions.source === "estimated"),
+    );
+  const left = project.shots.filter((s) => s.line.trim() && !segments.some((x) => x.shot.id === s.id)).length;
+  const byHand = (s: Shot) => s.captions?.source === "edited";
+  const listen = () => void run((s) => !byHand(s));
+  /** Asked for outright: may redo hand-made captions too, once that is confirmed. */
+  const listenAgain = () => {
+    const redo =
+      project.shots.some(byHand) &&
+      window.confirm("Replace the captions you corrected by hand too? Cancel keeps them.");
+    void run((s) => redo || !byHand(s));
+  };
+  const wordless = project.shots.some((s) => s.clipId && clips.get(s.clipId)?.hasAudio && !s.captions?.words.length);
+
+  if (!selected) {
+    return (
+      <div className="page">
+        <StepHead title="Cut it">There’s nothing to cut yet.</StepHead>
+        <ActionBar>
+          <Button variant="primary" size="lg" onClick={() => setStep("shoot")}>
+            Film something
+          </Button>
+        </ActionBar>
+      </div>
+    );
+  }
+  return (
+    <div className="page md:grid md:max-w-4xl md:grid-cols-[300px_minmax(0,1fr)] md:items-start md:gap-12">
+      <div className="mb-4 max-md:order-2 md:sticky md:top-8">
+        <Monitor playback={playback} />
+      </div>
+      <div className="flex min-w-0 grow flex-col max-md:contents">
+        <div className="max-md:order-1 max-md:-mb-2">
+          <StepHead title="Cut it" aside={watched ? "Every shot checked" : `${checked} of ${segments.length} checked`} />
+        </div>
+        <section aria-label={`Shot ${selected.index + 1}`} className="flex min-w-0 grow flex-col max-md:order-3">
+          <Filmstrip
+            playback={playback}
+            selected={selected.shot.id}
+            onSelect={(s) => playback.player?.seek(s.startFrame)}
+          />
+          {left > 0 && (
+            <p className="mt-2 text-sm text-soft">
+              {left === 1 ? "1 empty shot is" : `${left} empty shots are`} left out.
+            </p>
+          )}
+          <div className="mt-4 mb-4">
+            <Segmented<Tool | "style">
+              label="Tools"
+              value={tool}
+              options={[
+                { value: "words", label: "Words" },
+                { value: "trim", label: "Trim" },
+                { value: "shot", label: "Shot" },
+                { value: "style", label: "Style" },
+              ]}
+              onChange={setTool}
+            />
+          </div>
+          {tool === "style" ? (
+            <LookPanel busy={status.state === "working"} onListen={listenAgain} />
+          ) : (
+            <ShotPanel
+              key={selected.shot.id}
+              tool={tool}
+              shot={selected.shot}
+              onMove={() => (pending.current = { id: selected.shot.id, edge: "start" })}
+              onTrim={(edge) => (pending.current = { id: selected.shot.id, edge })}
+            />
+          )}
+          {timeline.seconds > MAX_REEL_SECONDS && (
+            <Notice tone="error">
+              This is {timecode(timeline.seconds)} long. Reels can be up to 3 minutes, so trim something.
+            </Notice>
+          )}
+          {status.state === "working" && (
+            <div role="status" className="mt-1 flex items-center justify-between gap-2 text-sm text-soft">
+              {status.progress.phase === "download"
+                ? `Getting the caption engine, ${Math.round(status.progress.fraction * 100)}%`
+                : `Matching captions to your voice, ${status.done + 1} of ${status.total}`}
+              <Button variant="quiet" className="-mr-5 text-sm" onClick={cancel}>
+                Cancel
+              </Button>
+            </div>
+          )}
+          {status.state === "failed" && tool === "words" && (
+            <div role="alert" className="mt-1 flex items-center justify-between gap-2 text-sm text-soft">
+              {wordless
+                ? "We couldn’t listen to your video. Try again, or type the captions."
+                : "Captions are timed by estimate. Matching your voice didn’t work."}
+              <Button variant="quiet" className="-mr-5 text-sm" onClick={listen}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {status.state === "idle" && rough && tool === "words" && (
+            <Button variant="quiet" className="mt-1 -ml-5 self-start text-sm" onClick={listen}>
+              Match to my voice (80 MB, once)
+            </Button>
+          )}
+          <ActionBar>
+            <Button variant="primary" size="lg" onClick={() => advance("finish")}>
+              Finish it
+            </Button>
+          </ActionBar>
+        </section>
+      </div>
+    </div>
+  );
+}
