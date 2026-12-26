@@ -48,6 +48,11 @@ describe("withScriptSpelling on split words", () => {
 });
 
 describe("withScriptSpelling on misheard words", () => {
+  it("trusts the script over one odd word beside words that follow it", () => {
+    const text = (heard: string, script: string) => texts(withScriptSpelling(say(heard), script));
+    expect(text("scrolling in bag one change", "Scrolling in bed? One change")).toBe("Scrolling in bed? One change");
+    expect(text("زوماتو discounts band kiye", "Zomato discounts band kiye")).toBe("Zomato discounts band kiye");
+  });
   it("prefers the script when the sound is close, and what was said when it is not", () => {
     const script = "Most founders undercharge because they price time.";
     expect(texts(withScriptSpelling(say("most founders on the charge because they price time"), script))).toBe(script);

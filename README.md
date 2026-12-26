@@ -1,11 +1,11 @@
 # ReelStudio
 
-Make a reel in minutes, with yourself in it. ReelStudio asks the right questions, drafts the script with you, tells you what to film and from which angle, and puts your takes, your screenshots, motion graphics and captions together. The reel is edited and exported in the browser, with no account.
+Make a reel in minutes, with yourself in it. ReelStudio asks the right questions, drafts the script with you, tells you what to film and from which angle, looks at your takes, and puts them together with your screenshots, animation written for every line, captions and music. In English, Hindi or Hinglish, with you on camera or without. The reel is edited and exported in the browser, with no account.
 
-1. **Write.** Say what the reel is about. It asks a few questions, and for things worth showing, such as a screenshot of your app. Then it drafts a script, links the source of every fact it added, and changes the script as you talk to it. Nothing goes further until you approve it. Or write your own lines.
-2. **Film.** Every approved line becomes a shot: you on camera with an angle and a framing guide, something of yours on screen, or a motion graphic. Record or upload, and say the lines that go over pictures. Whatever you skip can be filled in for you.
-3. **Cut.** The reel is already assembled and captioned. Change words, graphics (by asking, or by hand), voice, trims, order and style.
-4. **Finish.** Download a 1080×1920 MP4, a cover image and the post text.
+1. **Write.** Say what the reel is about, in which language, and whether you want to be in it. It asks a few questions, and for things worth showing, such as a screenshot of your app. Then it drafts a script, links the source of every fact it added, and changes the script as you talk to it. Nothing goes further until you approve it. Or write your own lines.
+2. **Film.** Every approved line becomes a shot: you on camera with an angle and a framing guide, something of yours on screen, or an animation. Record or upload, ask how a take was, and say the lines that go over pictures. Animations are made while you film. Whatever you skip can be filled in for you.
+3. **Cut.** The reel is already assembled, captioned and scored. Animation plays around you, below, above or behind you, or full screen. Change it by asking, change words, music, voice, trims, order and style, or have an editor's eye go over the whole cut.
+4. **Finish.** Download a 1080×1920 MP4, a cover image and the post text, or post to Instagram where that is set up.
 
 Questions, drafts, chat and shot plans need an AI key on the server (below). Without one, the app still takes a script and your footage to a finished MP4.
 
@@ -24,7 +24,7 @@ To try it on a phone, use an `https` address. Browsers only allow the camera and
 
 ## Turn on AI
 
-Copy `.env.example` to `.env.local` and add an [OpenRouter](https://openrouter.ai/keys) key. One key covers writing (Claude), looking facts up on the web, stock voices (ElevenLabs) and pictures (FLUX). A reel costs roughly 10 to 30 cents, depending on how much you chat. Without a key those buttons are hidden and everything else works.
+Copy `.env.example` to `.env.local` and add an [OpenRouter](https://openrouter.ai/keys) key. One key covers writing and animation (Claude), looking facts up on the web, stock voices (ElevenLabs), pictures (FLUX) and composed music (Lyria). Animation is the largest part: the app counts roughly 50 to 100 cents for a reel, more when you ask for many changes. Without a key those buttons are hidden and everything else works.
 
 You pay for what visitors generate, so:
 
@@ -32,6 +32,8 @@ You pay for what visitors generate, so:
 - The app also limits each visitor per hour and everyone per day in approximate cents (`AI_CENTS_*`).
 - On serverless hosting, add Upstash Redis so those limits are shared between instances. Without it each instance counts separately.
 - Per-visitor limits rely on your host setting the client IP header. Vercel and most proxies do; a bare `next start` on the internet does not.
+
+- Keep some credit in the account. OpenRouter holds back the most each running request could cost, so a nearly empty account refuses animations that would have been affordable.
 
 ### Copying your own voice
 
@@ -42,16 +44,32 @@ Add an [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key as `ELEVENL
 - The copy is kept in your ElevenLabs account, and only the device that made it can use or delete it.
 - An account holds a limited number of voices. When it is full, the oldest copy made here is deleted to make room; other voices are never touched. Its owner is asked to record again.
 
+### Posting to Instagram
+
+Off until you make a Meta app. It has **not been tried against Meta yet**, only against stand-ins for its answers.
+
+1. Create a [Meta app](https://developers.facebook.com/apps) with Facebook Login and the Instagram Graph API.
+2. Add `<your site>/api/instagram/connect` as a valid OAuth redirect URI.
+3. Set `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET`.
+
+Until Meta has reviewed the app, only people with a role in it can connect. Everyone needs a business or creator account linked to a Facebook Page. A person can then pick a song that is trending on Instagram; it is added by Instagram when posting, never put in the file. The sign-in is kept in a sealed cookie on their device. Instagram's API has no scheduling, and the app does not offer it.
+
 ## Host it
 
-Any host that runs Next.js works, including serverless. The server only serves the page and `/api/ai`. Footage and pictures never reach it. Ideas, answers, chat and script lines do when AI is used, and go on to OpenRouter. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
+Any host that runs Next.js works, including serverless. The server only serves the page and `/api/ai`. Footage is edited on the device. When AI is used, ideas, answers, chat, script lines and words heard in a take go through the server to OpenRouter. So do small still frames: of an animation when it is checked, with a grey figure for you but with your own screenshot if the shot has one; of a take when you ask how it was; and of the whole reel when you ask for a review. The finished video passes through only when you post it to Instagram. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
 
 ## How it works
 
 | Path | What it does |
 | --- | --- |
 | `src/core/draw.ts` | Paints one frame. Preview and export both use it, so they match. |
-| `src/core/graphics.ts` | Animates motion graphics from plain data, timed to the spoken words. |
+| `public/stage.js` | The locked room animation code runs in, and the drawing kit it is given. |
+| `src/core/stage.ts`, `art.ts` | Open that room, and hand out frames of a scene for preview and export. |
+| `src/state/workshop.tsx` | Has scenes written in the background, looks at the frames, and has mistakes repaired. |
+| `src/core/graphics.ts` | Simple graphics from plain data, for when there is no AI. |
+| `src/core/cutout.ts` | Cuts the person out, on the device, so a scene can play behind them. |
+| `src/core/synth.ts`, `sound.ts` | Compose background music and effects on the device, and mix them under the voice. |
+| `src/core/hindi.ts` | Matches Hindi, Hinglish and Urdu spellings of what was said. |
 | `src/core/export.ts` | Decodes clips, draws, encodes H.264 and AAC with [Mediabunny](https://mediabunny.dev), then reopens the file to check it. |
 | `src/core/player.ts` | Plays the edit on a canvas, driven by the audio clock. |
 | `src/core/listen.ts` | Times captions. Estimates at once from the script, then listens with Whisper on the device. |
@@ -63,9 +81,12 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/state/maker.ts` | Everything AI does to a reel: questions, script, plan, voices, pictures. |
 | `src/app/api/ai/route.ts` | The AI endpoint. Checks origin, input and limits. |
 | `src/app/api/voice/route.ts` | Copies and deletes a person's own voice. |
-| `src/server/` | Prompts, limits and the calls to OpenRouter and ElevenLabs. |
+| `src/app/api/instagram/` | Connects an account, finds songs and posts. |
+| `src/server/` | Prompts, limits and the calls to OpenRouter, ElevenLabs and Instagram. |
 
-AI never writes code that runs. It fills in a small schema (`Graphic` in `src/core/types.ts`), which is checked and then drawn by the app.
+### Animation is code, and it is locked in
+
+Every animation is a small program written by Claude for that one line, timed to its words. Since anybody's idea ends up steering that code, it is treated as hostile. It never runs on the server or in the page: it runs in a worker inside a sandboxed frame that has no origin, so no cookies, storage or access to the app, and whose policy forbids every connection. All it can do is draw. One that takes too long is stopped. `e2e/idea.spec.ts` tries to break out.
 
 Matching captions to a recorded voice downloads a speech model of about 80 MB from Hugging Face, plus its runtime from jsDelivr, the first time. It starts by itself on computers and asks on phones. If the download fails, estimated timing stays.
 

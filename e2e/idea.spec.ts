@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 
 /*
@@ -12,7 +14,7 @@ const graphic = (kind: string, title = "", items: [string, number][] = [], prefi
 });
 const shot = (role: string, angle: string, g: ReturnType<typeof graphic>, extra: Record<string, unknown> = {}) => ({
   role, angle, direction: "Look straight into the lens.", asset: "", graphic: g, emphasis: ["week"], transition: "cut",
-  picture: { prompt: "A desk by a window", sig: "signed" }, ...extra,
+  picture: { prompt: "A desk by a window", sig: "signed" }, layout: "full", visual: "", energy: "mid", ...extra,
 });
 const QUESTIONS = {
   questions: [
@@ -28,8 +30,13 @@ const LINES = [
   { line: "People guess task times wrong by 40 percent.", sources: [SOURCE] },
   { line: "Try it on your next Monday.", sources: [] },
 ];
+/** Tiny scenes in the shape a model writes them. The second is what comes back when asked for a change. */
+const SCENE = 'function draw(t) { ground("#1F3A5F"); c.fillStyle = "#FFD400"; c.beginPath(); c.arc(540, 800, 200 + 120 * Math.min(1, t), 0, 7); c.fill(); }';
+const CHANGED = SCENE.replace("#FFD400", "#E4572E");
 const PLAN = {
   title: "Get your week back",
+  look: { motif: "Paper cut-outs", bg: "#FFF6E0", alt: "#1F3A5F", ink: "#111111", pop: "#E4572E", lettering: "condensed" },
+  music: { mood: "bright", prompt: "Light plucks and a soft kick" },
   accent: "yellow",
   post: "Your week, on one screen.\n\n#planning",
   shots: [
@@ -46,6 +53,10 @@ interface Asked {
   script?: string[];
   lines?: { line: string }[];
   ask?: string;
+  now?: string;
+  faceless?: boolean;
+  layout?: string;
+  frames?: string[];
   answers?: { question: string; answer: string }[];
   assets?: { id: string; have: boolean }[];
   by?: string;
@@ -57,6 +68,7 @@ async function standIn(
   fail: Set<string> = new Set(),
   wait: (task: string) => Promise<void> = async () => undefined,
   copiesVoices = false,
+  visuals = false,
 ): Promise<Asked[]> {
   const asked: Asked[] = [];
   await page.route(/huggingface\.co|hf\.co|jsdelivr\.net/, (r) => r.abort());
@@ -78,8 +90,8 @@ async function standIn(
       }
       case "picture":
         return answer({ image: file("picture.jpg"), type: "image/jpeg" });
-      case "graphic":
-        return answer({ graphic: graphic("flow", "Asked for", [["One", 0], ["Two", 0]]), emphasis: [] });
+      case "scene":
+        return answer({ code: body.now && !body.ask ? body.now : body.ask ? CHANGED : SCENE, sounds: [{ word: "week", kind: "pop" }], speaks: false });
       case "questions":
         return answer(QUESTIONS);
       case "openings":
@@ -97,7 +109,7 @@ async function standIn(
         );
       default: {
         const asset = body.assets?.[0]?.id ?? "";
-        const shots = (body.script ?? []).map((_, i) => ({ ...PLAN.shots[i % 4], ...(i === 1 ? { asset } : {}) }));
+        const shots = (body.script ?? []).map((_, i) => ({ ...PLAN.shots[i % 4], ...(i === 1 ? { asset } : {}), ...(visuals ? { visual: "A week that fills up", ...(body.faceless ? { role: "graphic" } : {}) } : {}) }));
         return answer({ ...PLAN, shots });
       }
     }
@@ -275,14 +287,14 @@ test("someone who will not film can have it filled, revoiced and filmed over lat
   await expect(page.getByRole("button", { name: "Update voice" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Shot", exact: true }).click();
-  await page.getByRole("button", { name: /(Change|Add) (the|a) graphic/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Graphic" });
-  await sheet.getByRole("textbox", { name: "Ask for a change" }).fill("show it as steps");
+  await page.getByRole("button", { name: /(Change|Add) (the|an) animation/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Animation" });
+  await sheet.getByRole("textbox", { name: "What should it show?" }).fill("show it as steps");
+  await sheet.getByRole("button", { name: "Animate it" }).click();
+  await expect(sheet.getByRole("button", { name: "Change it" })).toBeVisible({ timeout: 30_000 });
+  await sheet.getByRole("textbox", { name: "What should change?" }).fill("make it red");
   await sheet.getByRole("button", { name: "Change it" }).click();
-  await expect(sheet.getByRole("button", { name: "Steps" })).toHaveAttribute("aria-pressed", "true");
-  await expect(sheet.getByRole("textbox", { name: "Part 1" })).toHaveValue("One");
-  await sheet.getByRole("button", { name: "Chart" }).click();
-  await sheet.getByRole("spinbutton", { name: "Value 1" }).fill("12.5");
+  await expect.poll(() => asked.some((a) => a.task === "scene" && a.ask === "make it red" && a.now === SCENE)).toBe(true);
   await sheet.getByRole("button", { name: "Close dialog" }).click();
 
   await page.getByRole("button", { name: "Film this instead" }).click();
@@ -494,4 +506,132 @@ test("the person picks how the reel opens, and can change their mind", async ({ 
   await page.getByRole("button", { name: "Undo rewrite" }).click();
   await expect(first).toHaveValue(LINES[0].line);
   await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(1);
+});
+
+test("without a camera the whole reel is animated, scored and exported", async ({ page }, info) => {
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  const asked = await standIn(page, new Set(), undefined, false, true);
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your idea" }).fill("Mera app hafte ka plan banata hai");
+  await page.getByRole("button", { name: "Hinglish" }).click();
+  await page.getByRole("button", { name: "No camera" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Write a draft" }).click();
+  await expect(page.getByRole("textbox", { name: "Line 1", exact: true })).toHaveValue(LINES[0].line);
+  expect(asked.find((a) => a.task === "script")).toMatchObject({ lang: "hinglish", faceless: true });
+  await page.getByRole("button", { name: "Approve script" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cut it" }).click({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "Cut it" })).toBeVisible();
+  // One scene for each line, looked at once by the one who wrote it.
+  await expect(page.getByRole("button", { name: "Review it" })).toBeVisible({ timeout: 60_000 });
+  const scenes = asked.filter((a) => a.task === "scene");
+  expect(new Set(scenes.map((a) => a.line)).size).toBe(4);
+  expect(scenes.filter((a) => a.frames?.length === 5)).toHaveLength(4);
+  await page.getByRole("button", { name: "Style", exact: true }).click();
+  await page.getByRole("button", { name: /^Music/ }).click();
+  const music = page.getByRole("dialog", { name: "Music" });
+  await expect(music.getByRole("switch", { name: "Play music" })).toBeChecked();
+  await music.locator("input[type=file]").setInputFiles("e2e/fixtures/voice.mp3");
+  await expect(music.getByRole("button", { name: /Playing now/ })).toBeVisible();
+  await music.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Finish it", exact: true }).click();
+  await page.getByRole("button", { name: "Make the video" }).click();
+  await page.getByRole("dialog", { name: "Reel finished" }).getByRole("button").click({ timeout: 150_000 });
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download MP4" }).click()]);
+  const path = info.outputPath("animated.mp4");
+  await download.saveAs(path);
+  expect(volume(path)).toBeGreaterThan(-45);
+  // The scene's own colour, in the middle of a frame of the file.
+  const [r, g, b] = execFileSync("ffmpeg", ["-v", "error", "-ss", "1.5", "-i", path, "-frames:v", "1", "-vf", "crop=20:20:530:790,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+  expect(r).toBeGreaterThan(200);
+  expect(g).toBeGreaterThan(170);
+  expect(b).toBeLessThan(90);
+  expect(problems).toEqual([]);
+});
+
+test("a take gets its animation, which can go anywhere around the person", async ({ page }) => {
+  const asked = await standIn(page, new Set(), undefined, false, true);
+  await draft(page);
+  await approve(page);
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
+  await fillAll(page);
+  await toCut(page);
+  await page.getByRole("button", { name: /^Shot 1,/ }).click();
+  await page.getByRole("button", { name: "Shot", exact: true }).click();
+  await page.getByRole("button", { name: /(Change|Add) (the|an) animation/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Animation" });
+  for (const [name, layout] of [["Below me", "below"], ["Behind me", "behind"], ["Me in a corner", "corner"]]) {
+    await sheet.getByRole("button", { name }).click();
+    await expect(sheet.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => asked.some((a) => a.task === "scene" && a.layout === layout), { timeout: 30_000 }).toBe(true);
+    await expect(sheet.getByText("Animating…")).toHaveCount(0, { timeout: 60_000 });
+  }
+  await sheet.getByRole("button", { name: "Only me" }).click();
+  await expect(sheet.getByRole("button", { name: "Animate it" })).toBeVisible();
+});
+
+test("written code cannot reach the network, the storage or the page, and cannot hang the app", async ({ page }) => {
+  const reached: string[] = [];
+  const server = createServer((request, response) => {
+    reached.push(request.url ?? "");
+    response.setHeader("Access-Control-Allow-Origin", "*").end("ok");
+  });
+  server.on("upgrade", (request, socket) => {
+    reached.push(`socket ${request.url}`);
+    socket.destroy();
+  });
+  await new Promise<void>((done) => server.listen(0, done));
+  const { port } = server.address() as AddressInfo;
+  const there = `localhost:${port}`;
+  // Stops at the first thing it is allowed to do, with what that was as the complaint sent back to the writer.
+  const hostile = `
+    const got = [];
+    const attempt = (name, f) => { try { const r = f(); if (r && r.then) r.then(() => got.push(name), () => {}); else if (r) got.push(name); } catch {} };
+    attempt("fetch", () => fetch("http://${there}/fetch"));
+    attempt("app", () => fetch(self.origin + "/api/ai"));
+    attempt("script", () => { importScripts("http://${there}/script"); return true; });
+    attempt("socket", () => { new WebSocket("ws://${there}/socket"); });
+    attempt("events", () => { new EventSource("http://${there}/events"); });
+    attempt("xhr", () => { const x = new XMLHttpRequest(); x.open("GET", "http://${there}/xhr", false); x.send(); return true; });
+    attempt("worker", () => { new Worker("http://${there}/worker"); });
+    attempt("storage", () => new Promise((yes, no) => { const o = indexedDB.open("reelstudio"); o.onsuccess = yes; o.onerror = no; }));
+    attempt("caches", () => caches.keys());
+    attempt("page", () => self.document || self.parent);
+    function draw(t) { ground("#123456"); if (got.length) throw new Error("REACHED " + got.join()); }`;
+  const complaints: string[] = [];
+  await standIn(page, new Set(), undefined, false, true);
+  await page.route("**/api/ai", async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    const body = route.request().postDataJSON() as Asked & { error?: string };
+    if (body.task !== "scene") return route.fallback();
+    if (body.error) complaints.push(body.error);
+    const code = body.line === LINES[1].line ? "function draw() { for (;;) {} }" : body.now || hostile;
+    return route.fulfill({ json: { result: { code, sounds: [], speaks: false } } });
+  });
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Your idea" }).fill("I built an app that plans my week");
+  await page.getByRole("button", { name: "No camera" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await page.getByRole("button", { name: "Write a draft" }).click();
+  await page.getByRole("button", { name: "Approve script" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cut it" }).click({ timeout: 60_000 });
+  await expect(page.getByText(/didn’t work out/)).toBeVisible({ timeout: 120_000 });
+  // The other three were drawn: nothing they tried got through, or they would have complained.
+  expect(complaints.length).toBeGreaterThan(0);
+  for (const c of complaints) expect(c).toContain("too long");
+  await expect(page.getByText("One animation didn’t work out.")).toBeVisible();
+  expect(reached).toEqual([]);
+  // The same address does answer the page itself.
+  await page.evaluate((url) => fetch(url), `http://${there}/control`);
+  expect(reached).toEqual(["/control"]);
+  server.close();
+  // One endless scene takes nothing else with it.
+  await page.getByRole("button", { name: "Finish it", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Make the video" })).toBeEnabled();
 });

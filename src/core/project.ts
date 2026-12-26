@@ -43,12 +43,15 @@ export function copyReel(p: Project, footage: Iterable<Clip>): { project: Projec
     };
   });
   const brief = p.brief && { ...p.brief, assets: p.brief.assets.map((a) => ({ ...a, clipId: moved(a.clipId) })) };
-  return { project: { ...p, id, shots, ...(brief ? { brief } : {}) }, clips };
+  const music = p.music && { ...p.music, clipId: moved(p.music.clipId), ...(p.music.tracks ? { tracks: p.music.tracks.flatMap((id) => moved(id) ?? []) } : {}) };
+  return { project: { ...p, id, shots, ...(brief ? { brief } : {}), ...(music ? { music } : {}) }, clips };
 }
 
 /** Every stored file a reel uses, in its shots or waiting to be put in one. */
-export function mediaOf(p: Pick<Project, "shots" | "brief">): string[] {
+export function mediaOf(p: Pick<Project, "shots" | "brief" | "music">): string[] {
   return [
+    p.music?.clipId,
+    ...(p.music?.tracks ?? []),
     ...p.shots.flatMap((s) => [s.clipId, s.voice?.clipId, s.picture]),
     ...(p.brief?.assets.map((a) => a.clipId) ?? []),
   ].filter((id) => !!id) as string[];

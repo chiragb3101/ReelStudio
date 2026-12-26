@@ -1,6 +1,6 @@
 import { spread, tokenize } from "./captions";
 import { hasScene, speakingSeconds } from "./project";
-import { FPS, type Clip, type Project, type Shot, type Transition, type Word } from "./types";
+import { FPS, type Art, type Clip, type Layout, type Project, type Shot, type Transition, type Word } from "./types";
 
 export interface Segment {
   shot: Shot;
@@ -18,6 +18,10 @@ export interface Segment {
   sound: { clipId: string; start: number } | null;
   /** Words as spoken, in seconds into the file of `sound`. */
   words: Word[];
+  /** Where the written scene goes: around the take, or alone as "scene". Null when there is none to show. */
+  layout: Layout | "scene" | null;
+  /** The shot before looked different, so the picture moves into its new place. */
+  fresh: boolean;
   /** How the next shot arrives, since that starts at the end of this one. */
   leaves: Transition;
 }
@@ -35,6 +39,18 @@ const BREATH = 0.25;
 export function cardSeconds(line: string): number {
   return Math.min(6, Math.max(1.6, speakingSeconds(line)));
 }
+
+export const isHalf = (layout: Layout | "scene" | null | undefined) => layout === "below" || layout === "above";
+
+/** Where the shot's scene goes, whether it is written yet or not. Null when the take stands alone. */
+export function placeOf(shot: Pick<Shot, "clipId" | "role" | "layout">): Segment["layout"] {
+  if (!shot.clipId && shot.role !== "camera") return "scene";
+  return shot.layout && shot.layout !== "full" ? shot.layout : null;
+}
+
+/** The scene there is was written for this line and this place in the frame. */
+export const fits = (art: Art | null | undefined, shot: Pick<Shot, "line" | "clipId" | "role" | "layout">): art is Art =>
+  !!art && art.line === shot.line && art.layout === placeOf(shot);
 
 type Media = ReadonlyMap<string, Pick<Clip, "duration">>;
 
@@ -73,16 +89,38 @@ function measure(shot: Shot, clips: Media): Pick<Segment, "kind" | "frames" | "s
   return { kind: "card", sourceStart: 0, sourceEnd: 0, frames: Math.round(cardSeconds(line) * FPS), sound: null, words: [] };
 }
 
-export function buildTimeline(project: Pick<Project, "shots">, clips: Media): Timeline {
+/** Frames the last picture stays after the last word. */
+const HOLD = 15;
+
+/** Frames to add so that a cut lands on the beat, where a made voice leaves the end of a shot open. */
+function toBeat(end: number, bpm: number): number {
+  const half = (30 / bpm) * FPS;
+  return Math.max(0, Math.round(Math.ceil(end / half - 0.05) * half) - end);
+}
+
+export function buildTimeline(project: Pick<Project, "shots" | "music">, clips: Media): Timeline {
   const segments: Segment[] = [];
+  const { music } = project;
   let startFrame = 0;
   for (const shot of project.shots) {
     const measured = measure(shot, clips);
     if (!measured) continue;
     const before = segments[segments.length - 1];
     if (before) before.leaves = shot.transition ?? "cut";
-    segments.push({ shot, index: segments.length, startFrame, leaves: "cut", ...measured });
+    const layout = measured.kind !== "card" && fits(shot.art, shot) ? shot.art.layout : null;
+    if (music && !music.off && music.bpm > 0 && measured.kind === "scene" && measured.sound) {
+      measured.frames += toBeat(startFrame + measured.frames, music.bpm);
+    }
+    segments.push({
+      shot, index: segments.length, startFrame, leaves: "cut", layout, fresh: before?.kind !== measured.kind || before.layout !== layout, ...measured,
+    });
     startFrame += measured.frames;
+  }
+  // A drawn ending holds for a moment, so the last word is not cut by the loop.
+  const last = segments.at(-1);
+  if (last?.kind === "scene" && last.sound) {
+    last.frames += HOLD;
+    startFrame += HOLD;
   }
   return { segments, frames: startFrame, seconds: startFrame / FPS };
 }

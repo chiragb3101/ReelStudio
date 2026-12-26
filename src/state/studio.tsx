@@ -12,7 +12,7 @@ import {
 } from "react";
 import * as db from "@/core/db";
 import { withScriptSpelling } from "@/core/captions";
-import { clipSound, estimateCaptions, hearClip, type ListenProgress } from "@/core/listen";
+import { asWritten, clipSound, estimateCaptions, hearClip, type ListenProgress } from "@/core/listen";
 import { importClip, importImage, UserError } from "@/core/media";
 import { cutOneTake } from "@/core/one-take";
 import { copyReel, mediaOf, newBrief, newProject, newShot, withoutLost } from "@/core/project";
@@ -67,6 +67,8 @@ export interface Studio {
     patch: Partial<Shot>,
     wanted: (s: Shot, p: Project) => boolean,
   ) => Promise<void>;
+  /** Play a stored track under the reel. */
+  keepTrack: (projectId: string, clip: Clip, play: boolean) => Promise<void>;
   /**
    * One video covering the whole script: find each line and cut the video up.
    * Resolves to how many lines were found; 0 means it was added as a single shot.
@@ -227,11 +229,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // Never claim footage that is not there.
       const lost = mediaOf(p).some((id) => !footage.has(id));
       const shots = p.shots.map((s) => withoutLost(s, footage));
+      const music = p.music?.clipId && !footage.has(p.music.clipId) ? { ...p.music, clipId: null } : p.music;
       const brief = p.brief && {
         ...p.brief,
         assets: p.brief.assets.map((a) => (a.clipId && !footage.has(a.clipId) ? { ...a, clipId: null } : a)),
       };
-      commit(lost || step !== p.step ? { ...p, shots, step, ...(brief ? { brief } : {}) } : p);
+      commit(lost || step !== p.step ? { ...p, shots, step, ...(brief ? { brief } : {}), ...(music ? { music } : {}) } : p);
       setFocusShot(null);
       setSaveState("saved");
       remember(p.id);
@@ -409,6 +412,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [flush, keep, isOpen, updateShot, forgetUnused],
   );
 
+  const keepTrack = useCallback<Studio["keepTrack"]>(
+    async (projectId, clip, play) => {
+      if (!isOpen(projectId)) return;
+      keep(clip);
+      update((p) => ({
+        music: {
+          mood: "drive", bpm: 112, prompt: "", volume: 0.5, clipId: null, ...p.music,
+          tracks: [...new Set([...(p.music?.tracks ?? []), ...(p.music?.clipId ? [p.music.clipId] : []), clip.id])],
+          ...(play ? { clipId: clip.id, off: false, song: null } : {}),
+        },
+      }));
+      forgetUnused();
+      await flush();
+    },
+    [flush, keep, isOpen, update, forgetUnused],
+  );
+
   const attachAsset = useCallback<Studio["attachAsset"]>(
     (assetId, file, name) => whileImporting(async () => {
       const projectId = latest.current.id;
@@ -478,12 +498,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (!cuts.length) {
         const trim = trimToSpeech(speech, clip.duration);
         const shot: Shot = {
-          ...newShot(heard.map((w) => w.text).join(" ")),
+          ...newShot(asWritten(heard, latest.current.language).map((w) => w.text).join(" ")),
           clipId: clip.id,
           trimStart: trim.start,
           trimEnd: trim.end,
         };
-        shot.captions = heard.length ? { words: heard, source: "heard", line: shot.line } : null;
+        shot.captions = heard.length ? { words: asWritten(heard, latest.current.language), source: "heard", line: shot.line } : null;
         const written = shots.filter((s) => s.line.trim() || s.clipId);
         update({ shots: [...written, shot] });
         forgetUnused();
@@ -504,7 +524,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             framing: "fill" as const,
             card: false,
             captions: {
-              words: withScriptSpelling(cut.words, s.line),
+              words: asWritten(withScriptSpelling(cut.words, s.line), latest.current.language),
               source: "heard" as const,
               line: s.line,
             },
@@ -555,8 +575,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const dismissNotice = useCallback(() => setNotice(null), []);
   const peek = useCallback(() => latest.current, []);
   const peekTimeline = useCallback(() => buildTimeline(latest.current, clipsRef.current), []);
-  const { shots } = project;
-  const timeline = useMemo(() => buildTimeline({ shots }, clips), [shots, clips]);
+  const { shots, music } = project;
+  const timeline = useMemo(() => buildTimeline({ shots, music }, clips), [shots, music, clips]);
 
   const value = useMemo<Studio>(
     () => ({
@@ -584,6 +604,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       attachClip,
       removeClip,
       addMedia,
+      keepTrack,
       attachOneTake,
       listProjects: db.listProjects,
       openProject,
@@ -592,7 +613,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, project, peek, peekTimeline, isOpen, session, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, copiesVoices, attachAsset, removeAsset, update, updateShot, setStep,
-      attachClip, removeClip, addMedia, attachOneTake, openProject, startProject, deleteProject,
+      attachClip, removeClip, addMedia, keepTrack, attachOneTake, openProject, startProject, deleteProject,
     ],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;

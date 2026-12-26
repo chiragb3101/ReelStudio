@@ -10,13 +10,15 @@ import { coverTitle, postText, projectTitle } from "@/core/project";
 import { segmentAt, type Segment } from "@/core/timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, type CoverLayout, type Project } from "@/core/types";
 import { useStudio } from "@/state/studio";
+import { useWorkshop } from "@/state/workshop";
 import { ActionBar, Button, Dialog, Icon, Notice, Row, Segmented, Slider, StepHead, timecode, useErrorText } from "./kit";
+import { InstagramSheet, useInstagram } from "./instagram-sheet";
 import { useRewards } from "./rewards";
 import { Ring } from "./ring";
 
 /** The last finished file, kept while the person steps back and forth without editing. */
 let lastExport: { key: string; result: ExportResult } | null = null;
-const exportKey = (p: Project) => JSON.stringify([p.id, p.shots, p.style]);
+const exportKey = (p: Project) => JSON.stringify([p.id, p.shots, p.style, p.look, p.music && { ...p.music, tracks: null, song: null }]);
 
 function fileName(p: Project, suffix: string) {
   const slug = projectTitle(p)
@@ -301,7 +303,7 @@ function PostEditor() {
     setBusy(true);
     setNote(null);
     try {
-      const { text: written } = await askAi({ task: "post", script, tone: project.tone }, control.signal);
+      const { text: written } = await askAi({ task: "post", script, tone: project.tone, lang: project.language }, control.signal);
       if (control.signal.aborted || !isOpen(project.id)) return;
       setBefore({ text: project.postText });
       update({ postText: written });
@@ -409,7 +411,9 @@ function Making({ fraction, left }: { fraction: number; left: number | null }) {
 export function FinishStep() {
   const { project, timeline, setStep, startProject, importing } = useStudio();
   const { job, result, video, start, cancel } = useExport();
-  const [sheet, setSheet] = useState<"cover" | "post" | null>(null);
+  const { left } = useWorkshop();
+  const instagram = useInstagram();
+  const [sheet, setSheet] = useState<"cover" | "post" | "instagram" | null>(null);
   const wins = project.wins ?? [];
   const tooLong = timeline.seconds > MAX_REEL_SECONDS;
 
@@ -464,6 +468,9 @@ export function FinishStep() {
       <div className="mt-4 divide-y divide-rule border-y border-rule">
         <Row icon="film" label="Cover" detail={coverTitle(project)} onClick={() => setSheet("cover")} />
         <Row icon="text" label="Post text" detail={postText(project) || "Add a caption"} onClick={() => setSheet("post")} />
+        {result && instagram.available && (
+          <Row icon="share" label="Post to Instagram" detail={instagram.name ? `@${instagram.name}` : "Connect your account"} onClick={() => setSheet("instagram")} />
+        )}
       </div>
       {result ? (
         <Button variant="quiet" className="mt-4 self-center" onClick={() => void startProject()}>
@@ -477,9 +484,17 @@ export function FinishStep() {
               Cancel
             </Button>
           ) : (
-            <Button variant="primary" size="lg" disabled={tooLong || importing} onClick={() => void start()}>
-              Make the video
-            </Button>
+            <>
+              {left > 0 && (
+                <Button size="lg" disabled={tooLong || importing} onClick={() => void start()}>
+                  Don’t wait
+                </Button>
+              )}
+              <Button variant="primary" size="lg" disabled={tooLong || importing || left > 0} onClick={() => void start()}>
+                {left > 0 && <span className="spinner" />}
+                {left > 0 ? `Animating, ${left} left` : "Make the video"}
+              </Button>
+            </>
           )}
         </ActionBar>
       )}
@@ -489,6 +504,7 @@ export function FinishStep() {
       <Dialog open={sheet === "post"} title="Post text" onClose={() => setSheet(null)}>
         <PostEditor />
       </Dialog>
+      {sheet === "instagram" && result && <InstagramSheet video={result.blob} close={() => setSheet(null)} />}
     </div>
   );
 }

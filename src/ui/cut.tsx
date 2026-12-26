@@ -4,11 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { retime, wordsWithin } from "@/core/captions";
 import { captionByHand, LANGUAGES } from "@/core/listen";
 import type { Segment } from "@/core/timeline";
-import { FPS, MAX_REEL_SECONDS, type CaptionLook, type MadeVoice, type Shot, VOICES, type Word } from "@/core/types";
+import { FPS, MAX_REEL_SECONDS, type CaptionLook, type Lettering, type MadeVoice, type Shot, VOICES, type Word } from "@/core/types";
 import { myVoice } from "@/core/ai";
 import { hasScene, needsVoice, plainWords, voiceOf } from "@/core/project";
 import { ACCENTS as MADE_ACCENTS, useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
+import { useWorkshop } from "@/state/workshop";
+import { AnimationSheet } from "./animation-sheet";
 import { GraphicSheet } from "./graphic-sheet";
 import {
   ActionBar,
@@ -25,6 +27,8 @@ import {
   useErrorText,
 } from "./kit";
 import { Monitor, usePlayback, usePlayhead, type Playback } from "./player";
+import { musicName, MusicSheet } from "./music-sheet";
+import { ReviewSheet } from "./review-sheet";
 import { useRewards } from "./rewards";
 import { SceneThumb } from "./scene";
 import { Trim } from "./trim";
@@ -182,7 +186,7 @@ function ShotPanel({
   shot: Shot;
   onTrim: (edge: "start" | "end") => void;
 }) {
-  const { clips, project, update, updateShot, setStep, setFocusShot } = useStudio();
+  const { ai, clips, project, update, updateShot, setStep, setFocusShot } = useStudio();
   const clip = shot.clipId ? clips.get(shot.clipId) : undefined;
   const at = project.shots.findIndex((s) => s.id === shot.id);
   const filmed = (s: Shot) => (s.clipId && clips.has(s.clipId)) || s.card || hasScene(s);
@@ -256,8 +260,14 @@ function ShotPanel({
         />
       )}
       <div>
-        {(clip || hasScene(shot)) && <Row icon="spark" label={shot.graphic ? "Change the graphic" : "Add a graphic"} onClick={onGraphic} />}
-        {onRedraw && <Row icon="flip" label={shot.picture ? "Try another picture" : "Add a picture"} onClick={onRedraw} />}
+        {(clip || hasScene(shot) || shot.card) && shot.line.trim() && (
+          <Row
+            icon="spark"
+            label={ai ? (shot.visual ? "Change the animation" : "Add an animation") : shot.graphic ? "Change the graphic" : "Add a graphic"}
+            onClick={onGraphic}
+          />
+        )}
+        {onRedraw && !shot.visual && <Row icon="flip" label={shot.picture ? "Try another picture" : "Add a picture"} onClick={onRedraw} />}
         {!clip && shot.picture && shot.role !== "asset" && (
           <Row icon="close" label="Remove the picture" onClick={() => updateShot(shot.id, { picture: null, pictureIdea: null, ...(shot.graphic ? {} : { graphic: plainWords(shot.line) }) })} />
         )}
@@ -276,13 +286,21 @@ function ShotPanel({
   );
 }
 
-function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) {
-  const { project, ai, update } = useStudio();
+function LookPanel({ onListen, onMusic, busy }: { onListen: () => void; onMusic: () => void; busy: boolean }) {
+  const { project, ai, clips, update } = useStudio();
   const { style } = project;
   const [mine] = useState(() => !!myVoice());
   const set = (patch: Partial<typeof style>) => update((p) => ({ style: { ...p.style, ...patch } }));
   return (
     <div className="grid gap-4">
+      <div className="-my-2">
+        <Row
+          icon="play"
+          label="Music"
+          detail={musicName(project.music, project.music?.clipId ? clips.get(project.music.clipId)?.name : undefined)}
+          onClick={onMusic}
+        />
+      </div>
       {ai && project.shots.some((s) => s.voice && s.voice.by !== "me") && (
         <Segmented<MadeVoice>
           label="Voice"
@@ -304,6 +322,16 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
           onChange={(look) => set({ look })}
         />
       )}
+      <Segmented<Lettering>
+        label="Lettering"
+        value={style.lettering ?? "condensed"}
+        options={[
+          { value: "condensed", label: "Loud" },
+          { value: "round", label: "Friendly" },
+          { value: "serif", label: "Classic" },
+        ]}
+        onChange={(lettering) => set({ lettering })}
+      />
       <fieldset className="flex items-center justify-between">
         <legend className="sr-only">Colour</legend>
         <span aria-hidden="true">Colour</span>
@@ -381,7 +409,8 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
 export function CutStep() {
   const { project, clips, timeline, ai, importing, setStep, setFocusShot, update } = useStudio();
   const maker = useMaker();
-  const [graphicOpen, setGraphicOpen] = useState(false);
+  const workshop = useWorkshop();
+  const [sheet, setSheet] = useState<"graphic" | "music" | "review" | null>(null);
   const [making, setMaking] = useState("");
   const [makeError, setMakeError] = useState("");
   const errorText = useErrorText();
@@ -477,7 +506,7 @@ export function CutStep() {
   };
   const mute = project.shots.filter((s) => needsVoice(s, voiceOf(project)));
   /** Lines that are the person's to say: planned that way, or said by them before. */
-  const unsaid = mute.filter((s) => (s.role && !s.voice) || s.voice?.by === "me");
+  const unsaid = mute.filter((s) => (s.role && !s.voice && !project.faceless) || s.voice?.by === "me");
   const blank = project.shots.filter((s) => !s.role && !s.clipId && !s.picture && s.pictureIdea);
   const unedited = segments.length > 0 && segments.every((s) => !s.shot.planned && !hasScene(s.shot)) && project.shots.some((s) => s.line.trim());
   const offer = unsaid.length
@@ -500,8 +529,12 @@ export function CutStep() {
       : blank.length
         ? { text: "Some pictures are missing.", label: "Add them", run: () => work("Making pictures…", maker.refresh) }
         : unedited
-          ? { text: "Add graphics, zooms and transitions.", label: "Edit it for me", run: () => work("Editing your reel…", maker.plan) }
-          : null;
+          ? { text: "Add animation, layouts and music.", label: "Edit it for me", run: () => work("Editing your reel…", maker.plan) }
+          : workshop.failed.size
+            ? { text: workshop.failed.size === 1 ? "One animation didn’t work out." : `${workshop.failed.size} animations didn’t work out.`, label: "Try again", run: async () => workshop.retry() }
+            : workshop.left || segments.length < 2
+              ? null
+              : { text: "Want an editor’s eye on it?", label: "Review it", run: async () => setSheet("review") };
 
   if (!selected) {
     return (
@@ -540,13 +573,20 @@ export function CutStep() {
               </Button>
             </div>
           ) : (
-            offer && (
+            (offer || workshop.left > 0) && (
               <div className="mt-2 flex items-center justify-between gap-2 text-sm text-soft">
-                {offer.text}
-                <Button className="text-sm" disabled={importing} onClick={() => void offer.run()}>
+                {workshop.left > 0 && !unsaid.length && !mute.length ? (
+                  <span role="status" className="flex min-h-11 items-center gap-3">
+                    <span className="spinner" />
+                    {workshop.left === 1 ? "Animating the last shot" : `Animating, ${workshop.left} shots left`}
+                  </span>
+                ) : (
+                  offer?.text
+                )}
+                {offer && <Button className="text-sm" disabled={importing} onClick={() => void offer.run()}>
                   <Icon name={unsaid.length ? "mic" : "spark"} />
                   {offer.label}
-                </Button>
+                </Button>}
               </div>
             )
           )}
@@ -570,14 +610,14 @@ export function CutStep() {
             />
           </div>
           {tool === "style" ? (
-            <LookPanel busy={status.state === "working"} onListen={listenAgain} />
+            <LookPanel busy={status.state === "working"} onListen={listenAgain} onMusic={() => setSheet("music")} />
           ) : (
             <ShotPanel
               key={selected.shot.id}
               tool={tool}
               shot={selected.shot}
               onMove={() => (pending.current = { id: selected.shot.id, edge: "start" })}
-              onGraphic={() => setGraphicOpen(true)}
+              onGraphic={() => setSheet("graphic")}
               onRedraw={
                 ai && !making && !selected.shot.clipId && selected.shot.pictureIdea
                   ? () => void work("Making a picture…", () => maker.redraw(selected.shot))
@@ -623,7 +663,18 @@ export function CutStep() {
           </ActionBar>
         </section>
       </div>
-      {graphicOpen && <GraphicSheet segment={selected} close={() => setGraphicOpen(false)} />}
+      {sheet === "graphic" &&
+        (ai ? <AnimationSheet segment={selected} close={() => setSheet(null)} /> : <GraphicSheet segment={selected} close={() => setSheet(null)} />)}
+      {sheet === "music" && <MusicSheet close={() => setSheet(null)} />}
+      {sheet === "review" && (
+        <ReviewSheet
+          close={() => setSheet(null)}
+          onRetake={(id) => {
+            setFocusShot(id);
+            setStep("shoot");
+          }}
+        />
+      )}
     </div>
   );
 }

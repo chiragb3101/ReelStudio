@@ -1,10 +1,41 @@
 import { z } from "zod";
-import { ANGLES, GRAPHICS, ROLES, TONES, TRANSITIONS, VOICES } from "./types";
+import { ANGLES, ENERGIES, GRAPHICS, LAYOUTS, LETTERINGS, MOODS, ROLES, SOUNDS, TONES, TRANSITIONS, VOICES } from "./types";
 
 const line = z.string().trim().min(1).max(600);
 const tone = z.enum(TONES);
 const idea = z.string().trim().max(4000);
 const id = z.string().min(1).max(60);
+/** ISO 639-1 or "hinglish". */
+const lang = z.string().regex(/^[a-z]{2,8}$/).default("en");
+const hex = z.string().regex(/^#[0-9a-f]{6}$/i);
+/** A small JPEG, as the browser makes them. */
+const still = z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).max(260_000);
+
+/** Everything needed to write one scene as code, and to improve it. */
+const scene = z.object({
+  task: z.literal("scene"),
+  line,
+  lang,
+  visual: z.string().max(1200),
+  layout: z.enum(["scene", ...LAYOUTS]),
+  look: z.object({ motif: z.string().max(400), bg: hex, alt: hex, ink: hex, pop: hex, accent: hex, lettering: z.enum(LETTERINGS) }),
+  seconds: z.number().min(0.3).max(60),
+  words: z.array(z.object({ text: z.string().max(60), start: z.number(), end: z.number() })).max(120),
+  /** What the shots around it show, so the scene belongs with them. */
+  before: z.string().max(600),
+  after: z.string().max(600),
+  /** What pic1 is, when the person gave something to show. */
+  picture: z.string().max(300),
+  pictureSize: z.string().max(40),
+  first: z.boolean(),
+  last: z.boolean(),
+  /** The scene as it is now, when it is to be changed. */
+  now: z.string().max(24_000),
+  ask: z.string().max(600),
+  error: z.string().max(600),
+  /** Frames of `now`, to look at. */
+  frames: z.array(still).max(5),
+});
 const source = z.object({ title: z.string().max(300), url: z.url({ protocol: /^https?$/ }).max(1000) });
 
 /** One flat shape for every kind: models fill it in reliably, and the schema needs no unions. */
@@ -21,13 +52,16 @@ const assets = z.array(z.object({ id, name: z.string().max(200), have: z.boolean
 /** Shared by the API route and the client, so the two cannot drift apart. */
 export const aiRequest = z.discriminatedUnion("task", [
   /** What to ask the person before writing, and what of theirs to show. */
-  z.object({ task: z.literal("questions"), idea: idea.min(3), tone }),
+  z.object({ task: z.literal("questions"), idea: idea.min(3), tone, lang }),
   /** A first draft when there are no lines yet, a new version of them when there are. */
   z
     .object({
       task: z.literal("script"),
       idea,
       tone,
+      lang,
+      /** Nobody is filmed, so no line may need the person in the picture. */
+      faceless: z.boolean().default(false),
       answers: z.array(z.object({ question: z.string().max(300), answer: z.string().max(1000) })).max(6),
       assets,
       lines: z.array(z.object({ line, sources: z.array(source).max(6) })).max(20),
@@ -36,25 +70,56 @@ export const aiRequest = z.discriminatedUnion("task", [
     })
     .refine((r) => (r.lines.length ? r.ask.length > 1 : r.idea.length > 2)),
   /** How an approved script gets filmed and edited. */
-  z.object({ task: z.literal("plan"), idea, tone, script: z.array(line).min(1).max(20), assets }),
-  z.object({ task: z.literal("graphic"), line, wish: z.string().trim().min(2).max(400), now: graphic }),
+  z.object({ task: z.literal("plan"), idea, tone, lang, faceless: z.boolean().default(false), script: z.array(line).min(1).max(20), assets }),
+  scene,
+  /** A director looking at one take. */
+  z.object({
+    task: z.literal("coach"),
+    line,
+    lang,
+    direction: z.string().max(600),
+    angle: z.enum(ANGLES),
+    first: z.boolean(),
+    seconds: z.number().min(0).max(900),
+    /** What was heard, and what the app measured. */
+    heard: z.string().max(1500),
+    facts: z.array(z.string().max(200)).max(8),
+    frames: z.array(still).min(1).max(4),
+  }),
+  /** An editor watching the finished cut. */
+  z.object({
+    task: z.literal("review"),
+    lang,
+    shots: z
+      .array(z.object({ line: z.string().max(600), kind: z.string().max(60), seconds: z.number(), visual: z.string().max(1200) }))
+      .min(1)
+      .max(20),
+    seconds: z.number(),
+    music: z.boolean(),
+    frames: z.array(still).min(1).max(6),
+  }),
+  z.object({ task: z.literal("music"), prompt: z.string().trim().min(3).max(600), bpm: z.number().min(50).max(180), seconds: z.number().min(3).max(200) }),
   z.object({
     task: z.literal("rewrite"),
     line,
     how: z.enum(["shorter", "punchier", "plainer"]),
     script: z.array(z.string().max(600)).max(20),
     tone,
+    lang,
   }),
   /** Other ways to begin, for the person to choose from. */
-  z.object({ task: z.literal("openings"), idea, tone, script: z.array(line).min(1).max(20) }),
-  z.object({ task: z.literal("post"), script: z.array(z.string().max(600)).min(1).max(20), tone }),
-  z.object({ task: z.literal("voice"), line, by: z.enum(VOICES) }),
+  z.object({ task: z.literal("openings"), idea, tone, lang, script: z.array(line).min(1).max(20) }),
+  z.object({ task: z.literal("post"), script: z.array(z.string().max(600)).min(1).max(20), tone, lang }),
+  z.object({ task: z.literal("voice"), line, by: z.enum(VOICES), lang }),
   /** Only reads in a voice this server copied: `sig` proves it. */
-  z.object({ task: z.literal("speak"), line, id: z.string().min(1).max(100), sig: z.string().max(100) }),
+  z.object({ task: z.literal("speak"), line, lang, id: z.string().min(1).max(100), sig: z.string().max(100) }),
   /** Only draws what this server suggested: `sig` proves it. */
   z.object({ task: z.literal("picture"), prompt: z.string().min(1).max(1000), sig: z.string().max(100) }),
 ]);
 export type AiRequest = z.infer<typeof aiRequest>;
+/** What a caller has to give; what has a default may be left out. */
+export type AiAsk = z.input<typeof aiRequest>;
+export type SceneRequest = z.infer<typeof scene>;
 
 export const ACCENT_NAMES = ["yellow", "green", "blue", "pink"] as const;
 
@@ -67,9 +132,14 @@ const planned = z.object({
   emphasis: z.array(z.string()),
   picture: z.string(),
   transition: z.enum(TRANSITIONS),
+  layout: z.enum(LAYOUTS),
+  visual: z.string(),
+  energy: z.enum(ENERGIES),
 });
 const plan = z.object({
   title: z.string(),
+  look: z.object({ motif: z.string(), bg: z.string(), alt: z.string(), ink: z.string(), pop: z.string(), lettering: z.enum(LETTERINGS) }),
+  music: z.object({ mood: z.enum(MOODS), prompt: z.string() }),
   accent: z.enum(ACCENT_NAMES),
   shots: z.array(planned).min(1).max(20),
   post: z.string(),
@@ -87,10 +157,22 @@ export const written = {
     lines: z.array(z.object({ line: z.string().min(1), sources: z.array(z.number()) })).min(1),
   }),
   plan,
-  graphic: z.object({ graphic, emphasis: z.array(z.string()) }),
   rewrite: z.object({ line: z.string().min(1) }),
   openings: z.object({ openings: z.array(z.object({ line: z.string().min(1), why: z.string() })).min(1) }),
   post: z.object({ text: z.string().min(1) }),
+  scene: z.object({
+    /** The whole scene, or empty when `edits` say enough or nothing needs changing. */
+    code: z.string(),
+    edits: z.array(z.object({ find: z.string(), replace: z.string() })),
+    sounds: z.array(z.object({ word: z.string(), kind: z.enum(SOUNDS) })),
+    speaks: z.boolean(),
+  }),
+  coach: z.object({ verdict: z.enum(["keep", "again"]), good: z.string(), fix: z.string() }),
+  review: z.object({
+    verdict: z.string(),
+    /** `shot` counts from 1. `ask` is what to tell whoever fixes it. */
+    notes: z.array(z.object({ shot: z.number(), problem: z.string(), fix: z.enum(["scene", "line", "retake", "none"]), ask: z.string() })),
+  }),
 } as const;
 export type WritingTask = keyof typeof written;
 
@@ -110,6 +192,8 @@ export const aiResults = {
   plan: plan.extend({
     shots: z.array(planned.extend({ picture: z.object({ prompt: z.string(), sig: z.string() }).nullable() })),
   }),
+  scene: z.object({ code: z.string(), sounds: written.scene.shape.sounds, speaks: z.boolean() }),
+  music: z.object({ audio: z.string().min(1), type: z.string() }),
   voice: said,
   speak: said,
   picture: z.object({ image: z.string().min(1), type: z.string() }),

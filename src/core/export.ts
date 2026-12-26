@@ -9,16 +9,21 @@ import {
   Quality,
   VideoSampleSink,
 } from "mediabunny";
+import { actFor, forgetAct } from "./art";
+import { openCutter } from "./cutout";
 import { drawFrame, type Picture } from "./draw";
-import { openInput, openPicture, readAudio, UserError } from "./media";
+import { openInput, openPicture, UserError } from "./media";
 import { loadFonts } from "./paint";
+import { Mix } from "./sound";
 import { buildTimeline, type Segment } from "./timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, SAMPLE_RATE, type Clip, type Project } from "./types";
 
 const VIDEO_QUALITY = new Quality({ bitrate: 8_000_000 });
 const AUDIO_QUALITY = new Quality({ bitrate: 160_000 });
-const SAMPLES_PER_FRAME = SAMPLE_RATE / FPS;
 const AUDIO_FORMAT = { numberOfChannels: 2, sampleRate: SAMPLE_RATE, quality: AUDIO_QUALITY };
+
+/** Frames of a written scene to have on their way. */
+const AHEAD = 5;
 
 export interface ExportResult {
   blob: Blob;
@@ -44,26 +49,6 @@ export async function exportProblem(): Promise<string | null> {
   return ok
     ? null
     : "This browser can't write MP4 video on this device. Open ReelStudio in Chrome, Edge or Safari.";
-}
-
-/** Sound for one segment, exactly as long as its picture, with the clicks at cuts faded out. */
-export async function segmentAudio(segment: Segment, clips: ReadonlyMap<string, Clip>): Promise<AudioBuffer> {
-  const length = segment.frames * SAMPLES_PER_FRAME;
-  const { sound } = segment;
-  const clip = sound && clips.get(sound.clipId);
-  if (!clip?.hasAudio) {
-    return new AudioBuffer({ numberOfChannels: 2, length, sampleRate: SAMPLE_RATE });
-  }
-  const buffer = await readAudio(clip.blob, sound?.start ?? 0, length, SAMPLE_RATE, 2);
-  const fade = Math.min(480, Math.floor(length / 4));
-  for (let c = 0; c < buffer.numberOfChannels; c++) {
-    const data = buffer.getChannelData(c);
-    for (let i = 0; i < fade; i++) {
-      data[i] *= i / fade;
-      data[length - 1 - i] *= i / fade;
-    }
-  }
-  return buffer;
 }
 
 export async function exportReel(options: {
@@ -105,13 +90,26 @@ export async function exportReel(options: {
 
   try {
     await output.start();
+    const mix = new Mix(timeline, clips, project.music ?? null);
+    const cutter = timeline.segments.some((s) => s.layout === "behind") ? await openCutter() : null;
     for (const segment of timeline.segments) {
       signal.throwIfAborted();
       const clip = segment.shot.clipId ? clips.get(segment.shot.clipId) : undefined;
-      await sound.add(await segmentAudio(segment, clips));
+      await sound.add(await mix.segment(segment));
+      const act = actFor(segment, project, clips);
+      const ahead: Promise<ImageBitmap | null>[] = [];
+      const cut = segment.layout === "behind" ? cutter : null;
       const add = async (i: number, pic: Picture | null) => {
         signal.throwIfAborted();
-        drawFrame(ctx, segment, i, pic, project.style);
+        // The stage draws the next few frames while this one is encoded.
+        while (act && ahead.length < AHEAD && i + ahead.length < segment.frames) ahead.push(act.frame(i + ahead.length));
+        const image = (await ahead.shift()) ?? null;
+        if (act && !image) {
+          forgetAct(act);
+          throw new UserError(`The animation in shot ${segment.index + 1} stopped working. Try again. If it happens again, change that animation in Cut.`);
+        }
+        drawFrame(ctx, segment, i, image && cut && pic ? cut.cut(pic) : pic, project.style, { image, cut: !!cut });
+        image?.close();
         const frame = segment.startFrame + i;
         await picture.add(frame / FPS, 1 / FPS);
         onProgress((frame + 1) / timeline.frames);

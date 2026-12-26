@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Copied from packages by scripts/assets.mjs.
+    "public/vision/**",
+    "test-results/**",
   ]),
 ]);
 

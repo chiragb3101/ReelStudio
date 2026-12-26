@@ -1,17 +1,18 @@
+import { LETTERS } from "./fonts";
+import type { Lettering } from "./types";
+
 /** Lettering and shapes shared by everything drawn into a reel. */
 export type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 export const INK = "#121719";
-const DISPLAY = `"Barlow Condensed", "Arial Narrow", "Noto Sans", sans-serif`;
-export const display = (px: number) => `700 ${Math.round(px)}px ${DISPLAY}`;
+export { loadFonts } from "./fonts";
 
-/** Canvas silently substitutes a font that has not loaded, so wait for it. */
-export async function loadFonts(): Promise<void> {
-  await Promise.all([
-    document.fonts.load(display(100), "Aa"),
-    document.fonts.load(display(100), "Łő"),
-  ]).catch(() => undefined);
-}
+let lettering: Lettering = "condensed";
+/** The face everything after this is lettered in. Set once at the start of each frame. */
+export const setLettering = (l: Lettering | undefined) => {
+  lettering = l ?? "condensed";
+};
+export const display = (px: number) => `${LETTERS[lettering].weight} ${Math.round(px)}px ${LETTERS[lettering].css}`;
 
 function wrap(ctx: Ctx, words: readonly string[], maxWidth: number): string[][] {
   const lines: string[][] = [];
@@ -40,6 +41,15 @@ export function fitText(ctx: Ctx, text: string, maxWidth: number, maxHeight: num
     }
     size -= 6;
   }
+}
+
+/** How far a marker reaches above the baseline, and its height. Devanagari carries vowel signs above the line and below it. */
+export function markerSpan(ctx: Ctx, text: string, size: number): { up: number; tall: number } {
+  const m = ctx.measureText(text);
+  const hindi = /\p{Script=Devanagari}/u.test(text);
+  const up = hindi ? Math.max(0.84 * size, m.actualBoundingBoxAscent + 0.09 * size) : 0.84 * size;
+  const down = hindi ? Math.max(0.18 * size, m.actualBoundingBoxDescent + 0.09 * size) : 0.18 * size;
+  return { up, tall: up + down };
 }
 
 export function pill(ctx: Ctx, x: number, y: number, w: number, h: number, radius: number) {

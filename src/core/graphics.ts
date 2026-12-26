@@ -1,5 +1,5 @@
 import { normal, tokenize } from "./captions";
-import { display, fitText, INK, pill, type Ctx } from "./paint";
+import { display, fitText, INK, markerSpan, pill, type Ctx } from "./paint";
 import type { Graphic, Word } from "./types";
 
 export interface Box {
@@ -146,10 +146,11 @@ function drawWords({ ctx, graphic, t, seconds, words, emphasis, box, colours, re
       const drawn = marked ? (width + size * 0.18) * settle(t, at + 0.06, 0.35) : 0;
       if (drawn <= 0) return;
       ctx.fillStyle = colours.mark;
-      pill(ctx, left - size * 0.09, base - size * 0.83, drawn, size, size * 0.16);
+      const { up, tall } = markerSpan(ctx, text, size);
+      pill(ctx, left - size * 0.09, base - up, drawn, tall, size * 0.16);
       // Letters turn as the marker passes them, so the word can be read throughout.
       ctx.beginPath();
-      ctx.rect(left - size * 0.09, base - size * 0.83, drawn, size);
+      ctx.rect(left - size * 0.09, base - up, drawn, tall);
       ctx.clip();
       ctx.fillStyle = colours.onMark;
       ctx.fillText(text, left, base);

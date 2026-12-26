@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import "@fontsource/barlow-condensed/700.css";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/red-hat-display";
 import "./globals.css";

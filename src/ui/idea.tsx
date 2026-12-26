@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { TONES, type Asset, type Brief, type Question, type Tone } from "@/core/types";
+import { SPOKEN, TONES, type Asset, type Brief, type Question, type Spoken, type Tone } from "@/core/types";
 import type { Making } from "@/state/maker";
 import { useStudio } from "@/state/studio";
-import { ActionBar, Button, Icon, IconButton, Notice, Poster, StepHead, useBackGuard, useErrorText } from "./kit";
+import { ActionBar, Button, Dialog, Icon, IconButton, Notice, Poster, Row, Segmented, StepHead, useBackGuard, useErrorText } from "./kit";
 
 const TONE_NAMES: Record<Tone, string> = {
   direct: "Straight to it",
@@ -14,6 +14,8 @@ const TONE_NAMES: Record<Tone, string> = {
   chatty: "Like a friend",
   rally: "Get us moving",
 };
+
+const SPOKEN_NAMES: Record<Spoken, string> = { en: "English", hinglish: "Hinglish", hi: "हिन्दी" };
 
 export const mediaAccept = "image/*,video/*,.mov,.mp4,.webm,.m4v";
 
@@ -30,7 +32,8 @@ export function Idea({
   onVideo: () => void;
 }) {
   const { project, update } = useStudio();
-  const { idea, tone } = project;
+  const { idea, tone, language, faceless } = project;
+  const [picking, setPicking] = useState(false);
   return (
     <div className="page">
       <StepHead title="What’s your reel about?" />
@@ -43,15 +46,42 @@ export function Idea({
         onChange={(e) => update({ idea: e.target.value })}
         className="field min-h-40 resize-none rounded-3xl! p-6! text-xl! leading-8"
       />
-      <div role="group" aria-label="Tone" className="mt-4 flex flex-wrap gap-2">
-        {TONES.map((t) => (
-          <button type="button" key={t} aria-pressed={t === tone} className="chip" onClick={() => update({ tone: t })}>
-            {TONE_NAMES[t]}
-          </button>
-        ))}
+      <div className="mt-4 grid gap-2">
+        <Segmented
+          label="Language"
+          value={language}
+          options={SPOKEN.map((value: string) => ({ value, label: SPOKEN_NAMES[value as Spoken] }))}
+          onChange={(next) => update({ language: next })}
+        />
+        <Segmented
+          label="Who is in it"
+          value={faceless ? "voice" : "me"}
+          options={[
+            { value: "me", label: "I’m in it" },
+            { value: "voice", label: "No camera" },
+          ]}
+          onChange={(who) => update({ faceless: who === "voice" })}
+        />
       </div>
+      <div className="mt-2">
+        <Row icon="mic" label={TONE_NAMES[tone]} detail="How it sounds" onClick={() => setPicking(true)} />
+      </div>
+      <Dialog open={picking} title="How should it sound?" onClose={() => setPicking(false)}>
+        {TONES.map((t) => (
+          <Row
+            key={t}
+            icon={t === tone ? "check" : "mic"}
+            label={TONE_NAMES[t]}
+            aria-pressed={t === tone}
+            onClick={() => {
+              update({ tone: t });
+              setPicking(false);
+            }}
+          />
+        ))}
+      </Dialog>
       {error && <Notice tone="error">{error}</Notice>}
-      <div className="mt-6 -ml-5 flex flex-wrap">
+      <div className="mt-2 -ml-5 flex flex-wrap">
         <Button variant="quiet" onClick={onWrite}>
           <Icon name="text" />
           Write it myself
@@ -208,7 +238,7 @@ export function Questions({ brief, error, onDone, onBack }: { brief: Brief; erro
 const WORKING = {
   asking: "Getting your questions ready",
   writing: "Writing a draft",
-  planning: "Planning your shots",
+  planning: "Directing your reel",
   making: "Filling your shots",
 };
 
@@ -219,7 +249,7 @@ export function Working({ making, stop }: { making: Making; stop: () => void }) 
     <div className="page">
       <StepHead title={title} aside={making.stage === "making" ? `${making.done} of ${making.total}` : undefined}>
         {making.stage === "writing" && "Looking up facts too, if it needs any."}
-        {making.stage === "planning" && "A camera angle for every line."}
+        {making.stage === "planning" && "Angles, layouts, animation and music."}
       </StepHead>
       <div
         role="progressbar"

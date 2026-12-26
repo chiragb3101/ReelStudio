@@ -1,8 +1,9 @@
 import { normal, paginate, tokenize, wordsWithin, type CaptionPage } from "./captions";
 import { drawGraphic, onAccent, onDark, settle, type Box } from "./graphics";
-import { display, fitText, INK, pill, type Ctx } from "./paint";
+import { display, fitText, INK, markerSpan, pill, setLettering, type Ctx } from "./paint";
+import { CAPTIONS_AT } from "./safe";
 import type { Segment } from "./timeline";
-import { FPS, FRAME_H, FRAME_W, type CoverLayout, type Graphic, type Style } from "./types";
+import { FPS, FRAME_H, FRAME_W, type CoverLayout, type Graphic, type Layout, type Style } from "./types";
 
 export interface Picture {
   image: CanvasImageSource;
@@ -10,23 +11,88 @@ export interface Picture {
   height: number;
 }
 
-/** Where a picture lands in the frame. */
-export function place(
-  width: number,
-  height: number,
-  framing: "fill" | "fit",
-  focus: number,
-  zoom: number,
-): { x: number; y: number; w: number; h: number } {
+const FRAME: Box = { x: 0, y: 0, w: FRAME_W, h: FRAME_H };
+
+/** Where a picture lands in a box, the whole frame unless told otherwise. */
+export function place(width: number, height: number, framing: "fill" | "fit", focus: number, zoom: number, box = FRAME): Box {
   const fit = framing === "fill" ? Math.max : Math.min;
-  const scale = fit(FRAME_W / width, FRAME_H / height) * zoom;
+  const scale = fit(box.w / width, box.h / height) * zoom;
   const w = width * scale;
   const h = height * scale;
-  const along = (free: number, f: number) => free * f;
-  const x = w > FRAME_W && width / height > FRAME_W / FRAME_H ? along(FRAME_W - w, focus) : (FRAME_W - w) / 2;
-  const y = h > FRAME_H && width / height < FRAME_W / FRAME_H ? along(FRAME_H - h, focus) : (FRAME_H - h) / 2;
-  return { x, y, w, h };
+  const wide = width / height > box.w / box.h;
+  return {
+    x: box.x + (box.w - w) * (w > box.w && wide ? focus : 0.5),
+    y: box.y + (box.h - h) * (h > box.h && !wide ? focus : 0.5),
+    w,
+    h,
+  };
 }
+
+/** A take that only gets part of the frame. A face sits in the upper half of a portrait, so the crop does too. */
+function drawTake(ctx: Ctx, pic: Picture, focus: number, box: Box, radius: number) {
+  const wide = pic.width / pic.height > box.w / box.h;
+  const at = place(pic.width, pic.height, "fill", wide ? focus : 0.3, 1, box);
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, box.w, box.h, radius);
+  ctx.clip();
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(pic.image, at.x, at.y, at.w, at.h);
+  ctx.restore();
+}
+
+/** A written scene, already drawn, and whether `picture` is the person cut out of their take. */
+export interface Staged {
+  image: CanvasImageSource | null;
+  cut?: boolean;
+}
+
+/** The person in a corner of a full-screen scene, above Instagram's own text. */
+const CORNER: Box = { x: 60, y: 1080, w: 500, h: 560 };
+/** How far down somebody stands in front of a scene: full width, so their shoulders leave the frame and not the picture. */
+const STANDS = 460;
+const between = (a: Box, b: Box, p: number): Box => ({
+  x: a.x + (b.x - a.x) * p,
+  y: a.y + (b.y - a.y) * p,
+  w: a.w + (b.w - a.w) * p,
+  h: a.h + (b.h - a.h) * p,
+});
+
+/** The take and the scene written for it, sharing the frame. */
+function drawTogether(ctx: Ctx, segment: Segment, picture: Picture | null, art: CanvasImageSource, layout: Layout, t: number) {
+  const { shot, fresh, index } = segment;
+  const p = fresh && index > 0 ? settle(t, 0, 0.45) : 1;
+  const half = FRAME_H / 2;
+  if (layout === "over") {
+    if (picture) drawPicture(ctx, picture, shot.framing, shot.focus, 1);
+    ctx.drawImage(art, 0, 0, FRAME_W, FRAME_H);
+  } else if (layout === "below" || layout === "above") {
+    const top = layout === "above";
+    const artY = top ? -half * (1 - p) : FRAME_H - half * p;
+    if (picture) drawTake(ctx, picture, shot.focus, between(FRAME, { x: 0, y: top ? half : 0, w: FRAME_W, h: half }, p), 0);
+    ctx.drawImage(art, 0, artY, FRAME_W, half);
+  } else if (layout === "behind") {
+    ctx.drawImage(art, 0, 0, FRAME_W, FRAME_H);
+    if (picture) {
+      const box = place(picture.width, picture.height, "fill", shot.focus, 1);
+      ctx.drawImage(picture.image, box.x, box.y + STANDS * p, box.w, box.h);
+    }
+  } else {
+    ctx.drawImage(art, 0, 0, FRAME_W, FRAME_H);
+    if (picture) {
+      const box = between(FRAME, CORNER, p);
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.35)";
+      ctx.shadowBlur = 50;
+      ctx.shadowOffsetY = 18;
+      ctx.fillStyle = "#FFFFFF";
+      pill(ctx, box.x - 8 * p, box.y - 8 * p, box.w + 16 * p, box.h + 16 * p, 64 * p);
+      ctx.restore();
+      drawTake(ctx, picture, shot.focus, box, 56 * p);
+    }
+  }
+}
+
 
 let tiny: HTMLCanvasElement | null = null;
 
@@ -53,7 +119,7 @@ function drawPicture(ctx: Ctx, pic: Picture, framing: "fill" | "fit", focus: num
   ctx.drawImage(pic.image, box.x, box.y, box.w, box.h);
 }
 
-function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style, stressed: ReadonlySet<string>, bright: boolean) {
+function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style, stressed: ReadonlySet<string>, bright: boolean, seam: Layout | "scene" | null) {
   const texts = page.words.map((w) => w.text.toLocaleUpperCase());
   let size = 104 * style.captionScale;
   ctx.font = display(size);
@@ -86,10 +152,10 @@ function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style, s
 
   const lineHeight = size * 1.16;
   const height = rows.length * lineHeight;
-  const middle = Math.min(
-    FRAME_H - 240 - height / 2,
-    Math.max(200 + height / 2, style.captionY * FRAME_H),
-  );
+  // On the seam between person and scene a second line goes towards the scene, never over the face.
+  const grown = (height - lineHeight) / 2;
+  const middle =
+    seam === "below" ? FRAME_H / 2 + grown : seam === "above" ? FRAME_H / 2 - grown : Math.min(FRAME_H - 240 - height / 2, Math.max(200 + height / 2, style.captionY * FRAME_H));
   const widths = rows.map((r) => r.reduce((n, w) => n + w.width, 0) + gap * (r.length - 1));
 
   if (style.look === "block") {
@@ -107,7 +173,8 @@ function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style, s
       const active = word.index === current;
       if (style.look === "marker" && active) {
         ctx.fillStyle = bright ? INK : style.accent;
-        pill(ctx, x - size * 0.16, baseline - size * 0.84, word.width + size * 0.32, size * 1.02, size * 0.26);
+        const { up, tall } = markerSpan(ctx, word.text, size);
+        pill(ctx, x - size * 0.16, baseline - up, word.width + size * 0.32, tall, size * 0.26);
         ctx.fillStyle = bright ? style.accent : INK;
         ctx.fillText(word.text, x, baseline);
       } else if (bright && style.look !== "block") {
@@ -271,6 +338,8 @@ function drawOverlay(ctx: Ctx, segment: Segment, graphic: Graphic, t: number, st
 
 /** Seconds either side of a cut that a transition takes. */
 const TURN = 0.2;
+/** Of the frame's height. It passes over the cut; covering the whole frame would read as a blank one. */
+const BAND = 0.34;
 
 /** Drawn over the whole frame. Each half depends on one shot only, so nothing decodes two videos at once. */
 function drawTransition(ctx: Ctx, segment: Segment, t: number, accent: string) {
@@ -281,14 +350,18 @@ function drawTransition(ctx: Ctx, segment: Segment, t: number, accent: string) {
     ctx.fillStyle = `rgba(12,14,15,${arriving === "fade" ? 1 - t / TURN : 1 - left / TURN})`;
     ctx.fillRect(0, 0, FRAME_W, FRAME_H);
   }
-  if (leaving === "wipe") {
+  if (arriving === "wipe" || leaving === "wipe") {
+    const along = arriving === "wipe" ? 0.5 + t / TURN / 2 : 0.5 - left / TURN / 2;
+    const tall = FRAME_H * BAND;
+    const slant = 150;
+    const y = FRAME_H + slant - (FRAME_H + tall + 2 * slant) * along;
     ctx.fillStyle = accent;
-    const y = FRAME_H * (left / TURN) ** 2;
-    ctx.fillRect(0, y, FRAME_W, FRAME_H - y);
-  }
-  if (arriving === "wipe") {
-    ctx.fillStyle = accent;
-    ctx.fillRect(0, 0, FRAME_W, FRAME_H * (1 - t / TURN) ** 2);
+    ctx.beginPath();
+    ctx.moveTo(0, y + slant);
+    ctx.lineTo(FRAME_W, y);
+    ctx.lineTo(FRAME_W, y + tall);
+    ctx.lineTo(0, y + tall + slant);
+    ctx.fill();
   }
 }
 
@@ -299,15 +372,19 @@ export function drawFrame(
   frameInSegment: number,
   picture: Picture | null,
   style: Style,
+  staged: Staged = { image: null },
 ): void {
   const { shot, kind, index } = segment;
   const t = frameInSegment / FPS;
+  setLettering(style.lettering);
   if (kind === "card") {
     drawCard(ctx, shot.line, style.accent);
     drawTransition(ctx, segment, t, style.accent);
     return;
   }
   const { pages, stressed, spelledOut } = prepare(segment);
+  const art = staged.image;
+  const layout = art && segment.layout === "behind" && !staged.cut ? "corner" : segment.layout;
   ctx.fillStyle = "#101315";
   ctx.fillRect(0, 0, FRAME_W, FRAME_H);
   ctx.save();
@@ -317,7 +394,11 @@ export function drawFrame(
     ctx.scale(grow, grow);
     ctx.translate(-FRAME_W / 2, -FRAME_H / 2);
   }
-  if (kind === "scene") {
+  if (art && layout === "scene") {
+    ctx.drawImage(art, 0, 0, FRAME_W, FRAME_H);
+  } else if (art && layout && layout !== "scene") {
+    drawTogether(ctx, segment, picture, art, layout, t);
+  } else if (kind === "scene") {
     drawScene(ctx, segment, t, picture, style, spelledOut);
   } else if (picture) {
     // Tightening every other shot hides the jump between takes from one position.
@@ -325,12 +406,13 @@ export function drawFrame(
     drawPicture(ctx, picture, shot.framing, shot.focus, zoom);
   }
   ctx.restore();
-  if (kind === "clip" && shot.graphic) drawOverlay(ctx, segment, shot.graphic, t, style);
-  if (style.captionsOn && !spelledOut) {
+  if (kind === "clip" && shot.graphic && !art) drawOverlay(ctx, segment, shot.graphic, t, style);
+  if (style.captionsOn && !(art ? shot.art?.speaks : spelledOut)) {
     const time = (segment.sound?.start ?? 0) + t;
     const page = pages.find((p) => time >= p.start && time < p.end);
-    const place = isShown(segment, picture) ? { ...style, captionY: Math.max(style.captionY, SHOWN_CAPTIONS) } : style;
-    if (page) drawCaptions(ctx, page, time, place, stressed, isBright(segment, picture));
+    const fixed = art && layout ? CAPTIONS_AT[layout] : isShown(segment, picture) ? Math.max(style.captionY, SHOWN_CAPTIONS) : undefined;
+    const place = fixed ? { ...style, captionY: fixed } : style;
+    if (page) drawCaptions(ctx, page, time, place, stressed, !art && isBright(segment, picture), art ? (layout ?? null) : null);
   }
   drawTransition(ctx, segment, t, style.accent);
 }
