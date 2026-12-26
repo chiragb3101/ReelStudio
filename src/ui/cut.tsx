@@ -75,16 +75,18 @@ function Filmstrip({
                   ))}
                 </span>
               ) : (
-                <span className="grid h-full place-items-center overflow-hidden bg-signal px-2 pt-7 font-display text-base leading-none font-bold">
-                  {s.shot.line}
+                <span className="grid h-full place-items-center overflow-hidden bg-signal px-1.5 pt-8 pb-1 font-display text-sm leading-none font-bold">
+                  <span className="line-clamp-3">{s.shot.line}</span>
                 </span>
               )}
               <span className={`absolute top-0 left-0 ${active ? "" : "[&>span]:bg-stage [&>span]:text-white"}`}>
                 <Tab n={s.index + 1} active={active} />
               </span>
-              <span className="absolute right-0 bottom-0 bg-stage px-1.5 py-0.5 font-mono text-xs text-white">
-                {(s.frames / FPS).toFixed(1)}s
-              </span>
+              {clip && (
+                <span className="absolute right-0 bottom-0 bg-stage px-1.5 py-0.5 font-mono text-xs text-white">
+                  {(s.frames / FPS).toFixed(1)}s
+                </span>
+              )}
               {at >= 0 && at < 1 && (
                 <span className="absolute inset-y-0 w-0.5 bg-rec" style={{ left: `${at * 100}%` }} />
               )}
@@ -286,7 +288,7 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
             onChange={(captionScale) => set({ captionScale })}
           />
           <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
-            <label className="flex-1 text-sm font-semibold">
+            <label className="flex-1 basis-40 text-sm font-semibold">
               Spoken language
               <select
                 value={project.language}
@@ -335,7 +337,7 @@ function LookPanel({ onListen, busy }: { onListen: () => void; busy: boolean }) 
 export function CutStep() {
   const { project, clips, timeline, setStep } = useStudio();
   const playback = usePlayback();
-  const { status, finished, run, cancel } = useListening();
+  const { status, finished, refresh, run, cancel } = useListening();
   const segments = timeline.segments;
   const atPlayhead = usePlayhead(
     playback,
@@ -358,8 +360,12 @@ export function CutStep() {
     started.current = true;
     // About 80 MB on first use: fine on a computer, a choice on a phone.
     const phone = window.matchMedia("(pointer: coarse)").matches;
-    if (!phone) void run((s) => !s.captions || s.captions.source === "estimated");
-  }, [run]);
+    void refresh()
+      .catch(() => undefined)
+      .then(() => {
+        if (!phone) return run((s) => !s.captions || s.captions.source === "estimated");
+      });
+  }, [refresh, run]);
 
   const rough =
     !finished &&

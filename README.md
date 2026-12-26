@@ -1,36 +1,70 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ReelStudio
 
-## Getting Started
+Write a script, film it line by line, and download a finished, captioned vertical video. It runs in the browser: no account, no upload, no setup for the person using it.
 
-First, run the development server:
+1. **Write.** Each line of the script is one shot.
+2. **Shoot.** Record in the app with the line on screen, or upload clips. You can also upload one long take and let the app find each line, or show a line as a text card.
+3. **Cut.** The reel is already assembled, trimmed to speech and captioned. Fix words, trims, framing, order and style.
+4. **Finish.** Download a 1080×1920 MP4, a cover image and the post text.
+
+## Run it
+
+You need Node 22 or newer.
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000. Nothing needs configuring.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+To try it on a phone, use an `https` address. Browsers only allow the camera and video export on secure pages, so `http://192.168…` will not work.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Optional: AI writing
 
-## Learn More
+Copy `.env.example` to `.env.local` and add an [OpenRouter](https://openrouter.ai/keys) key. This turns on drafting, line rewrites and post text for everyone who uses your server. Without a key those buttons are hidden and everything else works.
 
-To learn more about Next.js, take a look at the following resources:
+You pay for what visitors generate, so:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **Set a credit limit on the key itself.** It is the only hard ceiling on spending.
+- The app also limits each visitor per hour and everyone per day (`AI_LIMIT_*`).
+- On serverless hosting, add Upstash Redis so those limits are shared between instances. Without it each instance counts separately.
+- Per-visitor limits rely on your host setting the client IP header. Vercel and most proxies do; a bare `next start` on the internet does not.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Host it
 
-## Deploy on Vercel
+Any host that runs Next.js works, including serverless. The server only serves the page and `/api/ai`. Video never reaches it.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## How it works
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Path | What it does |
+| --- | --- |
+| `src/core/draw.ts` | Paints one frame. Preview and export both use it, so they match. |
+| `src/core/export.ts` | Decodes clips, draws, encodes H.264 and AAC with [Mediabunny](https://mediabunny.dev), then reopens the file to check it. |
+| `src/core/player.ts` | Plays the edit on a canvas, driven by the audio clock. |
+| `src/core/listen.ts` | Times captions. Estimates at once from the script, then listens with Whisper on the device. |
+| `src/core/captions.ts` | Lines up what was said with what was written. |
+| `src/core/one-take.ts` | Cuts one long take into shots. |
+| `src/core/db.ts` | Saves projects and footage in IndexedDB. |
+| `src/state/studio.tsx` | The state every screen uses. |
+| `src/app/api/ai/route.ts` | The only server endpoint. |
+
+Matching captions to a voice downloads a speech model of about 80 MB from Hugging Face, plus its runtime from jsDelivr, the first time. It starts by itself on computers and asks on phones. If the download fails, estimated timing stays.
+
+### Limits
+
+- Reels up to 3 minutes; clips up to 15 minutes and 2 GB.
+- Export needs a browser with WebCodecs and an H.264 encoder: current Chrome, Edge and Safari.
+- iPhone HEVC clips open in Safari, and in Chrome where the device can decode them. Elsewhere the app explains how to convert.
+- Work is stored in one browser on one device. Clearing site data deletes it.
+
+## Test
+
+```bash
+npm run lint
+npm run typecheck
+npm test              # captions, timeline, AI endpoint and limits
+npm run test:e2e      # the full journey, desktop and phone, checking the MP4
+```
+
+The end-to-end tests need Google Chrome and `ffmpeg`.

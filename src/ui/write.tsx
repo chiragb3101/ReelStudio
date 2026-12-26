@@ -201,7 +201,11 @@ export function WriteStep() {
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-x-2">
-        <StepHead title="Write">One line per shot. Write it how you’d say it.</StepHead>
+        <StepHead title="Write">
+          {started
+            ? "One line per shot. Write it how you’d say it."
+            : "Write it, film it line by line, download a captioned reel."}
+        </StepHead>
         <Button disabled={busy} onClick={upload} className="mb-4 md:mt-3">
           <Icon name="upload" />I already have a video
         </Button>

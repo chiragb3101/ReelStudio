@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clipSound, hearCaptions, type ListenProgress } from "@/core/listen";
-import type { Project, Shot } from "@/core/types";
+import { withScriptSpelling } from "@/core/captions";
+import { clipSound, estimateCaptions, hearCaptions, type ListenProgress } from "@/core/listen";
+import type { Shot } from "@/core/types";
 import { useStudio } from "@/state/studio";
 
 export type Listening =
@@ -10,20 +11,39 @@ export type Listening =
   | { state: "working"; progress: ListenProgress; done: number; total: number }
   | { state: "failed" };
 
-const captionText = (s: Shot) => s.captions?.words.map((w) => w.text).join(" ") || s.line;
+/** The best guess at what was said: hand corrections first, then the script. */
+const expected = (s: Shot) => {
+  const shown = s.captions?.words.map((w) => w.text).join(" ") ?? "";
+  return s.captions?.source === "edited" ? shown : s.line.trim() || shown;
+};
 
 /** Replaces estimated captions with ones timed to the recorded voice. */
 export function useListening() {
-  const { project, clips, updateShot } = useStudio();
+  const { peek, clips, updateShot } = useStudio();
   const [status, setStatus] = useState<Listening>({ state: "idle" });
   /** A run finished: whatever is still estimated had nothing to hear. */
   const [finished, setFinished] = useState(false);
   const abort = useRef<AbortController | null>(null);
-  const latest = useRef<Project>(project);
-  useEffect(() => {
-    latest.current = project;
-  }, [project]);
-  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(
+    () => () => {
+      abort.current?.abort();
+      abort.current = null;
+    },
+    [],
+  );
+
+  /** Bring captions up to date with lines rewritten since they were made. */
+  const refresh = useCallback(async () => {
+    for (const s of peek().shots) {
+      const clip = s.clipId ? clips.get(s.clipId) : undefined;
+      if (!clip || !s.line.trim() || s.captions?.source === "edited" || s.captions?.line === s.line) continue;
+      const captions =
+        s.captions?.source === "heard"
+          ? { ...s.captions, words: withScriptSpelling(s.captions.words, s.line), line: s.line }
+          : await estimateCaptions(clip, s.line);
+      if (captions) updateShot(s.id, (now) => (now.captions === s.captions ? { captions } : {}));
+    }
+  }, [peek, clips, updateShot]);
 
   const run = useCallback(
     async (which: (s: Shot) => boolean) => {
@@ -32,7 +52,7 @@ export function useListening() {
       abort.current = control;
       try {
         const jobs: Shot[] = [];
-        for (const s of latest.current.shots) {
+        for (const s of peek().shots) {
           const clip = s.clipId ? clips.get(s.clipId) : undefined;
           if (clip && which(s) && (await clipSound(clip)).speech.length) jobs.push(s);
         }
@@ -44,12 +64,12 @@ export function useListening() {
           report({ phase: "listening" });
           const captions = await hearCaptions(
             clip,
-            captionText(shot),
-            latest.current.language,
+            expected(shot),
+            peek().language,
             control.signal,
             report,
           );
-          const now = latest.current.shots.find((s) => s.id === shot.id);
+          const now = peek().shots.find((s) => s.id === shot.id);
           // Leave it alone if the person changed the clip or the words meanwhile.
           if (!captions || now?.clipId !== shot.clipId || now.captions !== shot.captions) continue;
           updateShot(shot.id, (s) => ({
@@ -67,7 +87,7 @@ export function useListening() {
         if (abort.current === control) abort.current = null;
       }
     },
-    [clips, updateShot],
+    [peek, clips, updateShot],
   );
 
   const cancel = useCallback(() => {
@@ -76,5 +96,5 @@ export function useListening() {
     setStatus({ state: "idle" });
   }, []);
 
-  return { status, finished, run, cancel };
+  return { status, finished, refresh, run, cancel };
 }

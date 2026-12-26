@@ -27,6 +27,8 @@ export interface Studio {
   /** False until the saved project has been read back. */
   ready: boolean;
   project: Project;
+  /** The project right now, for async work that outlives a render. */
+  peek: () => Project;
   clips: ReadonlyMap<string, Clip>;
   timeline: Timeline;
   saveState: SaveState;
@@ -354,6 +356,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [commit, putClips],
   );
 
+  const peek = useCallback(() => latest.current, []);
   const { shots } = project;
   const timeline = useMemo(() => buildTimeline({ shots }, clips), [shots, clips]);
 
@@ -361,6 +364,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     () => ({
       ready,
       project,
+      peek,
       clips,
       timeline,
       saveState,
@@ -377,7 +381,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       deleteProject,
     }),
     [
-      ready, project, clips, timeline, saveState, ai, update, updateShot, setStep,
+      ready, project, peek, clips, timeline, saveState, ai, update, updateShot, setStep,
       attachClip, removeClip, attachOneTake, openProject, startProject, deleteProject,
     ],
   );

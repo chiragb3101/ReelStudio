@@ -111,7 +111,26 @@ export function withScriptSpelling(raw: readonly Word[], script: string): Word[]
     heard.map((w) => w.text),
     tokens,
   );
-  return heard.map((w, i) => (match[i] >= 0 ? { ...w, text: tokens[match[i]] } : { ...w }));
+  const out: Word[] = [];
+  let i = 0;
+  while (i < heard.length) {
+    if (match[i] >= 0) {
+      out.push({ ...heard[i], text: tokens[match[i]] });
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < heard.length && match[j] < 0) j++;
+    const run = heard.slice(i, j);
+    const missing = tokens.slice(i > 0 ? match[i - 1] + 1 : 0, j < heard.length ? match[j] : tokens.length);
+    // "on the charge" where the script has "undercharge": a mishearing, not an ad-lib.
+    const same = similarity(normal(run.map((w) => w.text).join("")), normal(missing.join("")));
+    if (missing.length && run.length <= 4 && missing.length <= 4 && same >= 0.5) {
+      out.push(...spread(missing, [{ start: run[0].start, end: run[run.length - 1].end }]));
+    } else out.push(...run.map((w) => ({ ...w })));
+    i = j;
+  }
+  return out;
 }
 
 /** Apply the creator's edited caption text, keeping the timing of every word that survived. */
@@ -228,7 +247,7 @@ export interface CaptionPage {
 }
 
 /** Group words into the few-at-a-time chunks shown on screen. */
-export function paginate(words: readonly Word[], maxWords = 4, maxChars = 20): CaptionPage[] {
+export function paginate(words: readonly Word[], maxWords = 4, maxChars = 18): CaptionPage[] {
   const pages: CaptionPage[] = [];
   let current: Word[] = [];
   const flush = () => {

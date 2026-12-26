@@ -9,7 +9,7 @@ import { coverTitle, postText, projectTitle } from "@/core/project";
 import { segmentAt, type Segment } from "@/core/timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, type CoverLayout, type Project } from "@/core/types";
 import { useStudio } from "@/state/studio";
-import { ActionBar, Button, Icon, Notice, Segmented, Slider, StepHead, timecode, useErrorText } from "./kit";
+import { Button, Icon, Notice, Segmented, Slider, StepHead, timecode, useErrorText } from "./kit";
 
 /** The last finished file, kept while the person steps back and forth without editing. */
 let lastExport: { key: string; result: ExportResult } | null = null;
@@ -424,12 +424,10 @@ export function FinishStep() {
           <PostEditor />
         </div>
       </div>
-      <ActionBar>
-        <Button variant="quiet" onClick={() => setStep("cut")}>
-          <Icon name="back" />
-          Cut
-        </Button>
-      </ActionBar>
+      <Button variant="quiet" className="my-5" onClick={() => setStep("cut")}>
+        <Icon name="back" />
+        Cut
+      </Button>
     </>
   );
 }

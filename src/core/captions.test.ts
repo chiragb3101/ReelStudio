@@ -47,6 +47,16 @@ describe("withScriptSpelling on split words", () => {
   });
 });
 
+describe("withScriptSpelling on misheard words", () => {
+  it("prefers the script when the sound is close, and what was said when it is not", () => {
+    const script = "Most founders undercharge because they price time.";
+    expect(texts(withScriptSpelling(say("most founders on the charge because they price time"), script))).toBe(script);
+    expect(texts(withScriptSpelling(say("most founders really struggle because they price time"), script))).toBe(
+      "Most founders really struggle because they price time.",
+    );
+  });
+});
+
 describe("snapToSpeech", () => {
   it("starts the first word after a pause with the sound, and leaves the rest", () => {
     const words = [{ text: "a", start: 1.3, end: 1.6 }, { text: "b", start: 1.6, end: 2 }, { text: "c", start: 4.2, end: 4.5 }];
