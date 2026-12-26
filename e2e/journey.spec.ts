@@ -153,7 +153,8 @@ test("a take recorded in the app survives a reload and exports", async ({ page }
   const path = info.outputPath("take.mp4");
   await download.saveAs(path);
   expect(probe(path).map((s) => s.codec_name).sort()).toEqual(["aac", "h264"]);
-  expect(readFileSync(path).length).toBeGreaterThan(100_000);
+  // Chrome's fake microphone beeps once a second, so the trimmed take can be under a second long.
+  expect(readFileSync(path).length).toBeGreaterThan(40_000);
 });
 
 test("dead ends explain themselves", async ({ page }) => {
