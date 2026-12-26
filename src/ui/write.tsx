@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
+import type { AiResult } from "@/core/ai-contract";
 import { countWords, figures, isApproved, newShot, speakingSeconds, splitIntoLines, withoutLost } from "@/core/project";
 import { MAX_REEL_SECONDS, type Shot, type Source } from "@/core/types";
 import { useMaker } from "@/state/maker";
@@ -116,10 +117,20 @@ export function WriteStep() {
   );
 }
 
-const IDEAS = ["Make the first line stronger", "Make it shorter", "Add a fact with a source", "Sound more like me"];
+const IDEAS = ["Make it shorter", "Add a fact with a source", "Sound more like me"];
 
 /** Asking for changes, next to the script they change. */
-function Chat({ revising, onAsk, onStop }: { revising: boolean; onAsk: (ask: string) => Promise<boolean>; onStop: () => void }) {
+function Chat({
+  revising,
+  onAsk,
+  onStop,
+  onOpenings,
+}: {
+  revising: boolean;
+  onAsk: (ask: string) => Promise<boolean>;
+  onStop: () => void;
+  onOpenings: () => void;
+}) {
   const { project } = useStudio();
   const chat = project.brief?.chat ?? [];
   const [ask, setAsk] = useState("");
@@ -166,6 +177,9 @@ function Chat({ revising, onAsk, onStop }: { revising: boolean; onAsk: (ask: str
       </div>
       {chat.length < 3 && !revising && (
         <div role="group" aria-label="Suggestions" className="-mx-6 mt-3 flex gap-2 overflow-x-auto px-6 [scrollbar-width:none]">
+          <button type="button" className="chip shrink-0" onClick={onOpenings}>
+            Other openings
+          </button>
           {IDEAS.map((t) => (
             <button key={t} type="button" className="chip shrink-0" onClick={() => void send(t)}>
               {t}
@@ -193,6 +207,56 @@ function Chat({ revising, onAsk, onStop }: { revising: boolean; onAsk: (ask: str
         </IconButton>
       </form>
     </section>
+  );
+}
+
+/** Different ways to begin, to pick one from. */
+function Openings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (line: string) => void; close: () => void }) {
+  const { project } = useStudio();
+  const { idea, tone } = project;
+  const [offers, setOffers] = useState<AiResult<"openings">["openings"]>([]);
+  const [error, setError] = useState("");
+  const errorText = useErrorText();
+  const [asked] = useState(() => ({
+    task: "openings" as const,
+    idea: idea.trim().slice(0, 4000),
+    tone,
+    script: shots.map((s) => s.line.trim().slice(0, 600)).filter(Boolean).slice(0, 20),
+  }));
+  useEffect(() => {
+    const control = new AbortController();
+    askAi(asked, control.signal).then(
+      ({ openings }) => {
+        if (!control.signal.aborted) setOffers(openings.slice(0, 5));
+      },
+      (e: unknown) => {
+        if (!control.signal.aborted) setError(errorText(e));
+      },
+    );
+    return () => control.abort();
+  }, [asked, errorText]);
+  return (
+    <Dialog open title="Pick an opening" onClose={close}>
+      {error ? (
+        <Notice tone="error">{error}</Notice>
+      ) : offers.length ? (
+        <ul className="grid">
+          {offers.map((o) => (
+            <li key={o.line} className="border-b border-rule last:border-0">
+              <button type="button" className="w-full py-4 text-left" onClick={() => onPick(o.line.trim())}>
+                <span className="block text-lg leading-7 font-semibold wrap-anywhere">{o.line}</span>
+                <span className="mt-1 block text-sm text-soft">{o.why}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p role="status" className="flex items-center gap-3 py-6">
+          <span className="spinner" />
+          Trying a few ways to begin…
+        </p>
+      )}
+    </Dialog>
   );
 }
 
@@ -251,6 +315,7 @@ function Lines({
   const busy = rewriting || revising;
   const [undos, setUndos] = useState<Record<string, Required<Pick<Shot, "line" | "sources">> & { result: string }>>({});
   const [menu, setMenu] = useState(false);
+  const [opening, setOpening] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const pendingFocus = useRef<{ id: string; pos: number } | null>(null);
@@ -363,6 +428,18 @@ function Lines({
     } finally {
       setBusy(false);
     }
+  }
+  /** The opening goes in as a rewrite of the first line, so it can be undone the same way. */
+  function openWith(line: string) {
+    setOpening(false);
+    const i = shots.findIndex((s) => s.line.trim());
+    const old = shots[i];
+    if (!old) return;
+    setUndos((previous) => ({ ...previous, [old.id]: { line: old.line, sources: old.sources ?? [], result: line } }));
+    // A figure taken from another line brings that line's source along.
+    const numbers = new Set(figures(line).split(" ").filter(Boolean));
+    const from = shots.flatMap((s) => (figures(s.line).split(" ").some((n) => numbers.has(n)) ? (s.sources ?? []) : []));
+    edit(i, { line, sources: from.filter((s, at) => from.findIndex((x) => x.url === s.url) === at).slice(0, 6) });
   }
   const stopAsking = () => {
     request.current?.abort();
@@ -517,7 +594,8 @@ function Lines({
           Undo the last change
         </Button>
       )}
-      {ai && written.length > 0 && <Chat revising={revising} onAsk={change} onStop={onStop} />}
+      {ai && written.length > 0 && <Chat revising={revising} onAsk={change} onStop={onStop} onOpenings={() => setOpening(true)} />}
+      {opening && <Openings shots={shots} onPick={openWith} close={() => setOpening(false)} />}
       <ActionBar>
         {ai && written.length > 0 && !approved ? (
           <Button variant="primary" size="lg" disabled={busy} onClick={onApprove}>
@@ -563,6 +641,17 @@ function Lines({
         )}
         {error && <Notice tone="error">{error}</Notice>}
         <div className="mt-4">
+          {ai && active === written[0] && (
+            <Row
+              icon="spark"
+              label="Other openings"
+              disabled={busy}
+              onClick={() => {
+                setMenu(false);
+                setOpening(true);
+              }}
+            />
+          )}
           {current > 0 && <Row icon="up" label="Move up" disabled={busy} onClick={() => move(current, -1)} />}
           {current < shots.length - 1 && (
             <Row icon="down" label="Move down" disabled={busy} onClick={() => move(current, 1)} />

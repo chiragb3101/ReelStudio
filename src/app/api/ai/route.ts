@@ -15,6 +15,7 @@ const FAILED: Record<AiRequest["task"], string> = {
   plan: "Your shots couldn't be planned this time. Nothing was lost. Try again in a minute.",
   graphic: "That graphic couldn't be made. Try again, or change it by hand.",
   rewrite: "The line couldn't be rewritten. Try again, or change it yourself.",
+  openings: "Other openings couldn't be written. Try again, or change the first line yourself.",
   post: "The post text couldn't be written. Try again, or write it yourself.",
   voice: "The voice couldn't be made. Try again in a minute.",
   speak: "Your voice couldn't be used just now. Try again in a minute.",

@@ -45,6 +45,8 @@ export const aiRequest = z.discriminatedUnion("task", [
     script: z.array(z.string().max(600)).max(20),
     tone,
   }),
+  /** Other ways to begin, for the person to choose from. */
+  z.object({ task: z.literal("openings"), idea, tone, script: z.array(line).min(1).max(20) }),
   z.object({ task: z.literal("post"), script: z.array(z.string().max(600)).min(1).max(20), tone }),
   z.object({ task: z.literal("voice"), line, by: z.enum(VOICES) }),
   /** Only reads in a voice this server copied: `sig` proves it. */
@@ -87,6 +89,7 @@ export const written = {
   plan,
   graphic: z.object({ graphic, emphasis: z.array(z.string()) }),
   rewrite: z.object({ line: z.string().min(1) }),
+  openings: z.object({ openings: z.array(z.object({ line: z.string().min(1), why: z.string() })).min(1) }),
   post: z.object({ text: z.string().min(1) }),
 } as const;
 export type WritingTask = keyof typeof written;
