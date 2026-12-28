@@ -2,8 +2,8 @@
 
 Make a reel in minutes, with yourself in it. ReelStudio asks the right questions, drafts the script with you, tells you what to film and from which angle, looks at your takes, and puts them together with your screenshots, animation written for every line, captions and music. In English, Hindi or Hinglish, with you on camera or without. The reel is edited and exported in the browser, with no account.
 
-1. **Write.** Say what the reel is about, in which language, and whether you want to be in it. It asks a few questions, and for things worth showing, such as a screenshot of your app. Then it drafts a script, links the source of every fact it added, and changes the script as you talk to it. Nothing goes further until you approve it. Or write your own lines.
-2. **Film.** Every approved line becomes a shot: you on camera with an angle and a framing guide, something of yours on screen, or an animation. Record or upload, paste a screenshot with Cmd+V or Ctrl+V where one is asked for, ask how a take was, and say the lines that go over pictures. Animations are made while you film. Whatever you skip can be filled in for you.
+1. **Write.** Say what the reel is about, in which language, and whether you want to be in it. It asks a few questions, and for things worth showing, such as a screenshot of your app. Then it drafts a script, links the source of every fact it added, and changes the script as you talk to it. Pick from other openings and endings, too. Once you approve it, you choose how the reel shares the screen with you, how it moves, a character if it has one, and how it sounds. Nothing is planned or made before that. Or write your own lines.
+2. **Film.** Every approved line becomes a shot: you on camera with an angle and a framing guide, something of yours on screen, or an animation. Record or upload, paste a screenshot with Cmd+V or Ctrl+V where one is asked for, see what to fix before you record and get a score after, and say the lines that go over pictures. Animations are made while you film. Whatever you skip can be filled in for you.
 3. **Cut.** The reel is already assembled, captioned and scored. Animation plays around you, below, above or behind you, or full screen. Change it by asking, change words, music, voice, trims, order and style, or have an editor's eye go over the whole cut.
 4. **Finish.** Download a 1080×1920 MP4, a cover image and the post text, or post to Instagram where that is set up.
 
@@ -35,7 +35,7 @@ It opens http://localhost:3131. You need [Claude Code](https://code.claude.com/d
 - Questions, scripts with sources, shot plans, animation, chat and reviews run on the plan. They count towards its limits, and nothing is billed per reel. When a limit is reached, the app says until when.
 - Voices need `ELEVENLABS_API_KEY`. Pictures and composed music need `OPENROUTER_API_KEY`. Without them you read the lines yourself, and music is composed on the device. Put keys in `.env.local`.
 - ReelStudio runs the official programs and never sees your sign-in. They get no tools except web search, none of the keys above, and an empty folder that is deleted afterwards.
-- It listens only on this computer, so a phone cannot open it. Film on the phone and upload the clips. Reels made on a hosted copy stay in that browser.
+- It listens only on this computer, so a phone cannot open it. Film on the phone and upload the clips, or connect the phone through a hosted copy (below). Reels made on a hosted copy stay in that browser.
 - **It is for you alone.** Anthropic [does not allow](https://code.claude.com/docs/en/legal-and-compliance) an app to route other people's requests through a plan, so a hosted copy never uses one and needs the keys below.
 - Models, with `npm run local`: `CLAUDE_PLAN_MODEL`, `CLAUDE_PLAN_SCENE_MODEL` and `CHATGPT_PLAN_MODEL`.
 
@@ -85,9 +85,18 @@ Off until you make a Meta app. It has **not been tried against Meta yet**, only 
 
 Until Meta has reviewed the app, only people with a role in it can connect. Everyone needs a business or creator account linked to a Facebook Page. A person can then pick a song that is trending on Instagram; it is added by Instagram when posting, never put in the file. The sign-in is kept in a sealed cookie on their device. Instagram's API has no scheduling, and the app does not offer it.
 
+### Film with a phone
+
+On a computer, Film offers **Film with your phone**: the phone scans a code and becomes the camera, the computer becomes the prompter with a record button, and each take lands in its shot. Takes go straight from the phone to the computer over WebRTC. The server only passes on how the two find each other, and forgets it after 10 minutes.
+
+- On serverless hosting it needs Upstash Redis, since the phone and the computer may reach different instances. Without it the app says so.
+- Both devices ask a public STUN server (Google's) for their address. `PAIR_ICE_SERVERS` replaces it, and can add a TURN server. Without TURN, some networks do not let two devices meet; the same Wi-Fi usually does.
+- `npm run local` and the Mac app cannot be reached by a phone. With `npm run local`, set `REELSTUDIO_PHONE_URL` to a hosted copy of this version, and the two meet there. The Mac app has no setting for it yet. The AI still runs on your plan, on your computer.
+- It has been tested between two pages of one browser, **not yet with a real phone**.
+
 ## Host it
 
-Any host that runs Next.js works, including serverless. The server only serves the page and its `/api` routes. Footage is edited on the device. When AI is used, ideas, answers, chat, script lines and words heard in a take go through the server to OpenRouter. So do small still frames: of an animation when it is checked, with a grey figure for you but with your own screenshot if the shot has one; of a take when you ask how it was; and of the whole reel when you ask for a review. The finished video passes through only when you post it to Instagram. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
+Any host that runs Next.js works, including serverless. The server only serves the page and its `/api` routes. Footage is edited on the device. When AI is used, ideas, answers, chat, script lines and words heard in a take go through the server to OpenRouter. So do small still frames: of an animation when it is checked, with a grey figure for you but with your own screenshot if the shot has one; of a take when you ask how it was; and of the whole reel when you ask for a review. What you put in your profile stays in the browser and goes along only when something is written for you. The finished video passes through only when you post it to Instagram. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
 
 ## How it works
 
@@ -109,6 +118,11 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/core/db.ts` | Saves projects and footage in IndexedDB. |
 | `src/state/studio.tsx` | The state every screen uses. |
 | `src/core/angles.ts` | The camera angles a shot can ask for. |
+| `src/core/framing.ts` | What part of a take is seen, and what to change before recording. On the device. |
+| `src/core/setup.ts` | What was chosen about layout, style, character and sound, and how it steers the plan. |
+| `src/core/pair.ts`, `src/server/pairs.ts`, `src/ui/phone.tsx` | A phone as the camera. |
+| `src/core/profile.ts`, `launch.ts` | What the person said about themselves, and the prompt for the agent that built their app. |
+| `src/server/craft.ts` | What the writer knows about openings, endings and what holds in between. |
 | `src/state/maker.ts` | Everything AI does to a reel: questions, script, plan, voices, pictures. |
 | `src/app/api/ai/route.ts` | The AI endpoint. Checks origin, input and limits. |
 | `src/app/api/voice/route.ts` | Copies and deletes a person's own voice. |
@@ -125,14 +139,14 @@ Matching captions to a recorded voice downloads a speech model of about 80 MB fr
 
 ### What the AI knows about reels
 
-`CRAFT` and `OPENING` in `src/server/prompts.ts` guide the script, the openings to choose from and the shot list. They rest on:
+`src/server/craft.ts` guides the script and the openings and endings to choose from. A first draft is written with several ways to open and end; a second pass then edits it, told what was measured in it: worn-out phrases, lines too long to say, fragments in a row. The advice rests on:
 
 - **Subject in 3 seconds, hook within 6.** [TikTok's creative guide](https://ads.tiktok.com/help/article/creative-best-practices?lang=en) says so, and its [Creative Codes](https://ads.tiktok.com/business/library/Creative_Codes_ENG.pdf) report 90% of ad recall landing within 6 seconds. That is about ads, and the studies are from 2020 to 2022.
 - **Worth watching through and worth sending on.** Instagram's head named [watch time, likes and sends](https://www.socialmediatoday.com/news/instagram-shares-algorithm-insights-for-2025/738034/) as the signals that matter most, with sends counting slightly more for reaching strangers.
 - **30 to 45 seconds is a choice, not a law.** In [9.8 million brand Reels](https://www.socialinsider.io/blog/instagram-reels-length/), 45 to 60 seconds did best, which is a correlation. A shorter reel is quicker to make, and people can ask for more.
 - **Ways to open** are adapted from the [hook-writer](https://github.com/social-media-skills/skills) and [reels-scripting](https://github.com/charlie947/social-media-skills) skills (both MIT).
 
-Claims that circulate without a source, such as sends counting 3 to 5 times a like, are left out.
+Claims that circulate without a source, such as sends counting 3 to 5 times a like, are left out. How to end, and what holds in the middle, is editors' practice and not measured.
 
 ### Limits
 
@@ -146,7 +160,7 @@ Claims that circulate without a source, such as sends counting 3 to 5 times a li
 ```bash
 npm run lint
 npm run typecheck
-npm test              # captions, timeline, AI endpoint and limits
+npm test              # captions, timeline, framing, pairing, AI endpoint and limits
 npm run test:e2e      # the full journey, desktop and phone, checking the MP4
 ```
 

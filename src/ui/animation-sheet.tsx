@@ -18,8 +18,8 @@ const LAYOUT_NAMES: Record<Layout, string> = {
 };
 const ORDER: Layout[] = ["full", "over", "behind", "below", "above", "corner"];
 
-/** A frame in miniature: the animation in grey, the person in black. */
-function LayoutIcon({ layout }: { layout: Layout }) {
+/** A frame in miniature: the animation in grey, the person in black. "scene" has nobody in it. */
+export function LayoutIcon({ layout, light = false }: { layout: Layout | "scene"; light?: boolean }) {
   const person = (x: number, y: number, s: number) => (
     <g transform={`translate(${x} ${y}) scale(${s})`} fill="currentColor">
       <circle cx="0" cy="-9" r="6" />
@@ -31,14 +31,21 @@ function LayoutIcon({ layout }: { layout: Layout }) {
     <svg aria-hidden="true" viewBox="0 0 36 64" className="h-14 w-8 overflow-hidden rounded-md border-2 border-current">
       {layout === "below" && <rect className={paint} y="32" width="36" height="32" />}
       {layout === "above" && <rect className={paint} width="36" height="32" />}
-      {(layout === "behind" || layout === "corner") && <rect className={paint} width="36" height="64" />}
-      {layout === "over" && (
+      {(layout === "behind" || layout === "corner" || layout === "scene") && <rect className={paint} width="36" height="64" />}
+      {layout === "scene" && (
+        <g fill="currentColor">
+          <rect x="8" y="16" width="20" height="5" rx="2" />
+          <circle cx="18" cy="36" r="8" />
+        </g>
+      )}
+      {layout === "over" && light && <rect className={paint} x="3" y="20" width="11" height="6" rx="2" />}
+      {layout === "over" && !light && (
         <g className={paint}>
           <rect x="4" y="6" width="28" height="8" rx="2" />
           <rect x="4" y="50" width="18" height="6" rx="2" />
         </g>
       )}
-      {layout === "corner" ? person(10, 50, 0.6) : layout === "below" ? person(18, 20, 1) : layout === "above" ? person(18, 52, 1) : person(18, 52, layout === "behind" ? 1.2 : 1.5)}
+      {layout === "scene" ? null : layout === "corner" ? person(10, 50, 0.6) : layout === "below" ? person(18, 20, 1) : layout === "above" ? person(18, 52, 1) : person(18, 52, layout === "behind" ? 1.2 : 1.5)}
     </svg>
   );
 }

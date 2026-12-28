@@ -151,33 +151,50 @@ async function measure(clip: Clip, shot: Shot, light: number): Promise<string[]>
   return facts;
 }
 
+/** Has the take in a shot looked at. A few stills of it go to the AI, never the video. */
+export async function judge(shot: Shot, clip: Clip, first: boolean, lang: string, signal?: AbortSignal): Promise<NonNullable<Shot["coached"]>> {
+  const before = shot.coached;
+  const takes = (before?.takes ?? 0) + 1;
+  const { frames, light } = await takeStills(clip, shot.trimStart, shot.trimEnd);
+  if (!frames.length) throw new UserError("That take couldn’t be opened.");
+  const heard = shot.captions?.source === "heard" ? shot.captions.words.map((w) => w.text).join(" ").slice(0, 1500) : "";
+  const { score, verdict, good, fix } = await askAi(
+    {
+      task: "coach", lang, first, heard, frames, line: shot.line.trim().slice(0, 600), direction: shot.direction.slice(0, 600),
+      angle: shot.angle ?? "close", take: Math.min(99, takes), before: before ? `Score ${before.score}. ${before.fix}`.slice(0, 300) : "",
+      seconds: shot.trimEnd - shot.trimStart, facts: await measure(clip, shot, light),
+    },
+    signal,
+  );
+  return { clipId: clip.id, takes, score, verdict, good, fix };
+}
+
 /** A director's word on one take. */
 export function CoachSheet({ shot, clip, close, onRetake }: { shot: Shot; clip: Clip; close: () => void; onRetake: () => void }) {
-  const { project } = useStudio();
-  const [advice, setAdvice] = useState<AiResult<"coach"> | null>(null);
+  const { project, updateShot } = useStudio();
+  const past = shot.coached;
+  // A take that was looked at already is not sent, and paid for, again.
+  const [advice, setAdvice] = useState<Shot["coached"] | null>(past?.clipId === clip.id ? past : null);
+  const [before] = useState(past?.clipId === clip.id ? undefined : past);
   const [error, setError] = useState("");
   const errorText = useErrorText();
-  const asked = useRef({ shot, clip, first: project.shots[0]?.id === shot.id, lang: project.language });
+  const asked = useRef({ shot, clip, first: project.shots[0]?.id === shot.id, lang: project.language, known: !!advice, before });
   useEffect(() => {
+    if (asked.current.known) return;
     const control = new AbortController();
-    const { shot, clip, first, lang } = asked.current;
-    void (async () => {
-      const { frames, light } = await takeStills(clip, shot.trimStart, shot.trimEnd);
-      if (!frames.length) throw new UserError("That take couldn’t be opened.");
-      const heard = shot.captions?.source === "heard" ? shot.captions.words.map((w) => w.text).join(" ").slice(0, 1500) : "";
-      const made = await askAi(
-        {
-          task: "coach", lang, first, heard, frames, line: shot.line.trim().slice(0, 600), direction: shot.direction.slice(0, 600),
-          angle: shot.angle ?? "close", seconds: shot.trimEnd - shot.trimStart, facts: await measure(clip, shot, light),
-        },
-        control.signal,
-      );
-      if (!control.signal.aborted) setAdvice(made);
-    })().catch((e: unknown) => {
-      if (!control.signal.aborted) setError(errorText(e));
-    });
+    const { shot, clip, first, lang, before } = asked.current;
+    judge({ ...shot, ...(before ? { coached: before } : {}) }, clip, first, lang, control.signal).then(
+      (coached) => {
+        if (control.signal.aborted) return;
+        setAdvice(coached);
+        updateShot(shot.id, (now) => (now.clipId === clip.id ? { coached } : {}));
+      },
+      (e: unknown) => {
+        if (!control.signal.aborted) setError(errorText(e));
+      },
+    );
     return () => control.abort();
-  }, [errorText]);
+  }, [errorText, updateShot]);
   return (
     <Dialog open title={advice ? (advice.verdict === "keep" ? "Keep it" : "One more take") : "Your take"} onClose={close}>
       {!advice && !error && (
@@ -189,6 +206,12 @@ export function CoachSheet({ shot, clip, close, onRetake }: { shot: Shot; clip: 
       {error && <Notice tone="error">{error}</Notice>}
       {advice && (
         <>
+          <p className="mb-4 flex items-baseline gap-3">
+            <span className="font-display text-5xl font-bold tabular-nums">{advice.score}</span>
+            <span className="text-soft">
+              out of 10{before && before.score !== advice.score && `, ${advice.score > before.score ? "up" : "down"} from ${before.score}`}
+            </span>
+          </p>
           <p className="flex gap-3 wrap-anywhere">
             <Icon name="check" className="mt-1 shrink-0" />
             {advice.good}

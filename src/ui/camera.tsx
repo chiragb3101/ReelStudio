@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ANGLE_INFO } from "@/core/angles";
+import { openCutter } from "@/core/cutout";
+import { hintFor, type Hint } from "@/core/framing";
+import type { Phase } from "@/core/pair";
 import type { Shot } from "@/core/types";
-import { AngleGuide } from "./angle";
+import { Framing } from "./angle";
 import { Button, Icon, IconButton, timecode, useBackGuard, useErrorText } from "./kit";
 
 const formats = [
@@ -27,14 +30,61 @@ function cameraError(e: unknown) {
   }
 }
 interface CameraProps {
-  shot: Shot;
+  shot: Pick<Shot, "id" | "line" | "direction" | "role" | "angle" | "layout">;
   n: number;
   close: () => void;
-  upload: () => void;
+  /** Not there when this is only the camera of a reel that is open somewhere else. */
+  upload?: () => void;
   useTake: (file: Blob) => Promise<void>;
+  /** Something said about the take before. */
+  note?: string;
+  onPhase?: (phase: Phase) => void;
+  /** Lets another device press the record button. */
+  onRemote?: (press: () => void) => () => void;
 }
 
-export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProps) {
+/** Looks through the camera about once a second and says what to change. Nothing leaves the device. */
+function useHint(video: RefObject<HTMLVideoElement | null>, shot: CameraProps["shot"], on: boolean): Hint | null {
+  const [hint, setHint] = useState<Hint | null>(null);
+  const angle = shot.role === "camera" ? shot.angle : undefined;
+  const { layout } = shot;
+  const look = on && !!angle && !ANGLE_INFO[angle].rear;
+  useEffect(() => {
+    if (!look) return;
+    let live = true;
+    let timer = 0;
+    let last = "";
+    void openCutter().then((cutter) => {
+      const see = () => {
+        const el = video.current;
+        if (!live || !cutter || !el) return;
+        try {
+          if (el.videoWidth) {
+            const { figure, light } = cutter.find({ image: el, width: el.videoWidth, height: el.videoHeight });
+            const next = hintFor(figure, light, angle, layout);
+            // Said only when seen twice, so that it does not flicker.
+            if (next.text === last) setHint((now) => (now?.text === next.text ? now : next));
+            last = next.text;
+          }
+        } catch (e) {
+          // Only a help: filming goes on without it.
+          console.warn("framing:", e);
+          return;
+        }
+        timer = window.setTimeout(see, 700);
+      };
+      see();
+    });
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      setHint(null);
+    };
+  }, [video, look, angle, layout]);
+  return look ? hint : null;
+}
+
+export function Camera({ shot, n, close, upload, useTake: saveTake, note, onPhase, onRemote }: CameraProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const live = useRef<HTMLVideoElement>(null);
   const playback = useRef<HTMLVideoElement>(null);
@@ -218,11 +268,27 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
       else setCount(left);
     }, 1000);
   }
+  function press() {
+    if (phase === "ready") countdown();
+    else if (phase === "recording") {
+      setPhase("processing");
+      recorder.current?.stop();
+    }
+  }
+  const hint = useHint(live, shot, phase === "ready");
+  const tellPhase = useRef(onPhase);
+  const pressed = useRef(press);
+  useEffect(() => {
+    tellPhase.current = onPhase;
+    pressed.current = press;
+  });
+  useEffect(() => onRemote?.(() => pressed.current()), [onRemote]);
+  useEffect(() => tellPhase.current?.(phase), [phase, shot.id]);
   function exit() {
     if (phase === "saving") return;
     if (
       (phase === "recording" || phase === "review") &&
-      !window.confirm("Discard this take and return to your shots? You can upload a video there.")
+      !window.confirm(upload ? "Discard this take and return to your shots? You can upload a video there." : "Discard this take?")
     )
       return;
     close();
@@ -279,9 +345,7 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
           playsInline
           className={`absolute inset-x-0 top-[9%] h-[72%] w-full rounded-3xl object-contain ${review ? "" : "invisible"}`}
         />
-        {angle && (phase === "ready" || phase === "countdown") && (
-          <AngleGuide key={shot.id} angle={angle} dashed className="pointer-events-none absolute inset-x-0 top-[16%] mx-auto h-[62%] text-white/80" />
-        )}
+        {angle && (phase === "ready" || phase === "countdown") && <Framing key={shot.id} angle={angle} layout={shot.layout} />}
         <div className="relative bg-gradient-to-b from-stage/85 via-stage/60 to-transparent pb-10">
           <div className="flex min-h-14 items-center justify-between pr-3 pl-6">
             <span className="text-sm">Shot {n}</span>
@@ -344,13 +408,29 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
               >
                 Try again
               </Button>
-              <Button variant="primary" onClick={upload}>
-                Upload
-              </Button>
+              {upload && (
+                <Button variant="primary" onClick={upload}>
+                  Upload
+                </Button>
+              )}
             </div>
           ) : review ? (
             <div className="flex flex-wrap justify-center gap-3">
-              {error && <Button onClick={upload}>Upload</Button>}
+              {error && upload && <Button onClick={upload}>Upload</Button>}
+              {error && !upload && take && (
+                <Button
+                  onClick={() => {
+                    const url = URL.createObjectURL(take);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `Shot ${n}.${take.type.includes("mp4") ? "mp4" : "webm"}`;
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                  }}
+                >
+                  Save to this phone
+                </Button>
+              )}
               <Button size="lg" disabled={phase === "saving"} onClick={reset}>
                 Again
               </Button>
@@ -361,6 +441,16 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
             </div>
           ) : (
             <>
+              {note && (phase === "ready" || phase === "opening") && (
+                <p role="status" className="mb-3 text-center text-sm">
+                  {note}
+                </p>
+              )}
+              {hint && (
+                <p role="status" className={`mx-auto mb-3 w-fit rounded-full px-4 py-1.5 text-sm font-semibold ${hint.ok ? "bg-white text-ink" : "bg-signal text-ink"}`}>
+                  {hint.text}
+                </p>
+              )}
               <div className="mb-4 flex justify-center">
                 <label htmlFor="mic" className="sr-only">
                   Microphone level
@@ -379,6 +469,8 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
                   >
                     Cancel
                   </Button>
+                ) : !upload ? (
+                  <span />
                 ) : (
                   <Button
                     className="px-2"
@@ -398,13 +490,7 @@ export function Camera({ shot, n, close, upload, useTake: saveTake }: CameraProp
                     aria-label={phase === "recording" ? "Stop recording" : "Record"}
                     disabled={phase !== "recording" && phase !== "ready"}
                     className="grid size-[76px] place-items-center rounded-full border-4 border-white"
-                    onClick={() => {
-                      if (phase === "ready") countdown();
-                      else {
-                        setPhase("processing");
-                        recorder.current?.stop();
-                      }
-                    }}
+                    onClick={press}
                   >
                     <span
                       className={`bg-rec transition-all ${phase === "recording" ? "size-8 rounded-lg" : "size-[58px] rounded-full"}`}

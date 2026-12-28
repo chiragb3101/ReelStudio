@@ -9,6 +9,7 @@ import { drawFrame } from "@/core/draw";
 import { DEFAULT_LOOK } from "@/core/look";
 import { importTrack, UserError } from "@/core/media";
 import { speakingSeconds } from "@/core/project";
+import { DEFAULT_SETUP, isLight } from "@/core/setup";
 import { buildTimeline, fits, placeOf, type Segment } from "@/core/timeline";
 import { FPS, type Art, type Clip, type Project, type Shot } from "@/core/types";
 import { useStudio, type Studio } from "./studio";
@@ -116,6 +117,8 @@ async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, 
     lang: project.language,
     visual: (shot.visual ?? "").slice(0, 1200),
     layout: segment.layout ?? "scene",
+    light: isLight(project.setup, segment.layout),
+    motion: (project.setup ?? DEFAULT_SETUP).motion,
     look: { bg, alt, ink, pop, motif, accent: project.style.accent, lettering: project.style.lettering ?? "condensed" },
     seconds: segment.frames / FPS,
     words: segment.words.slice(0, 120).map((w) => ({ text: w.text.slice(0, 60), start: Math.max(0, w.start - from), end: Math.max(0, w.end - from) })),
@@ -179,7 +182,7 @@ export function useWorkshop(): Workshop {
 }
 
 /** What a scene was asked for. When it changes while the scene is made, the result comes too late. */
-const order = (s: Shot, p: Project) => JSON.stringify([s.line, s.visual, placeOf(s), s.picture, p.look, p.style.accent, p.style.lettering]);
+const order = (s: Shot, p: Project) => JSON.stringify([s.line, s.visual, placeOf(s), s.picture, p.look, p.style.accent, p.style.lettering, p.setup?.motion, isLight(p.setup, placeOf(s))]);
 
 /**
  * Makes the animations of the open reel, in the background, from the moment its shots are planned.
@@ -222,7 +225,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     show();
     try {
       const art = await compose(shot, reel, clips, ask, job.stop.signal);
-        job.stop.signal.throwIfAborted();
+      job.stop.signal.throwIfAborted();
       if (isOpen(reel.id)) {
         updateShot(shotId, (now) => (order(now, peek()) === job.order ? { art } : {}));
         update();

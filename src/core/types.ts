@@ -46,6 +46,50 @@ export type Transition = (typeof TRANSITIONS)[number];
 export const LAYOUTS = ["full", "over", "below", "above", "behind", "corner"] as const;
 export type Layout = (typeof LAYOUTS)[number];
 
+/**
+ * How the person and the animation share the whole reel, chosen once the script is approved. top, bottom: where
+ * the person is. light: the animation only points things out. none: no animation. motion: nobody is filmed.
+ */
+export const RECIPES = ["mix", "top", "bottom", "light", "none", "motion"] as const;
+export type Recipe = (typeof RECIPES)[number];
+
+/** How animations are drawn. auto leaves it to the director. */
+export const MOTIONS = ["auto", "type", "screens", "paper", "sketch", "story"] as const;
+export type Motion = (typeof MOTIONS)[number];
+
+export const HAIRS = ["short", "long", "bun", "curly", "cap", "scarf", "bald"] as const;
+/** The drawn character animations follow, in the terms of `person` in public/stage.js. */
+export interface Hero {
+  name: string;
+  note: string;
+  hair: (typeof HAIRS)[number];
+  /** 0 to 4. */
+  skin: number;
+  /** #rrggbb */
+  top: string;
+  hairColor: string;
+  glasses: boolean;
+  beard: boolean;
+}
+
+export const BEDS = ["soft", "full", "none"] as const;
+export type Bed = (typeof BEDS)[number];
+
+/** What the person chose about the look and sound, before anything was planned. */
+export interface Setup {
+  recipe: Recipe;
+  motion: Motion;
+  hero: Hero | null;
+  /** The characters there were to choose from. */
+  heroes?: Hero[];
+  /** Music under the voice. */
+  bed: Bed;
+  /** Without a camera: whether they read the lines themselves. */
+  reader: "app" | "me";
+  /** They went through it, so it is not asked again. */
+  done: boolean;
+}
+
 export const SOUNDS = ["whoosh", "pop", "boom", "ding", "tick", "riser"] as const;
 export type SoundKind = (typeof SOUNDS)[number];
 
@@ -176,6 +220,8 @@ export interface Shot {
   art?: Art | null;
   /** How big the music is here. stop leaves the voice alone for a moment. */
   energy?: Energy;
+  /** What the director said about a take, and how many takes of this line were looked at. */
+  coached?: { clipId: string; takes: number; score: number; verdict: "keep" | "again"; good: string; fix: string };
 }
 
 export interface Question {
@@ -254,6 +300,9 @@ export interface Project {
   voice?: MadeVoice;
   /** Nobody is filmed: every shot is made. */
   faceless?: boolean;
+  /** This reel announces something they made. */
+  launch?: boolean;
+  setup?: Setup;
   look?: Look;
   music?: Music | null;
   brief?: Brief;

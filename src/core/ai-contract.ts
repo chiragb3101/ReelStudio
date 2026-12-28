@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ANGLES, ENERGIES, GRAPHICS, LAYOUTS, LETTERINGS, MOODS, ROLES, SOUNDS, TONES, TRANSITIONS, VOICES } from "./types";
+import { ANGLES, ENERGIES, GRAPHICS, HAIRS, LAYOUTS, LETTERINGS, MOODS, MOTIONS, RECIPES, ROLES, SOUNDS, TONES, TRANSITIONS, VOICES } from "./types";
 
 const line = z.string().trim().min(1).max(600);
 const tone = z.enum(TONES);
@@ -11,6 +11,13 @@ const hex = z.string().regex(/^#[0-9a-f]{6}$/i);
 /** A small JPEG, as the browser makes them. */
 const still = z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).max(260_000);
 
+/** What the person told the app about themselves. */
+const about = z.string().trim().max(1500).default("");
+const hero = z.object({
+  name: z.string().trim().min(1).max(40), note: z.string().trim().max(120), hair: z.enum(HAIRS), skin: z.number().int().min(0).max(4),
+  top: hex, hairColor: hex, glasses: z.boolean(), beard: z.boolean(),
+});
+
 /** Everything needed to write one scene as code, and to improve it. */
 const scene = z.object({
   task: z.literal("scene"),
@@ -18,6 +25,9 @@ const scene = z.object({
   lang,
   visual: z.string().max(1200),
   layout: z.enum(["scene", ...LAYOUTS]),
+  /** It may only point things out, and has to come and go. */
+  light: z.boolean().default(false),
+  motion: z.enum(MOTIONS).default("auto"),
   look: z.object({ motif: z.string().max(400), bg: hex, alt: hex, ink: hex, pop: hex, accent: hex, lettering: z.enum(LETTERINGS) }),
   seconds: z.number().min(0.3).max(60),
   words: z.array(z.object({ text: z.string().max(60), start: z.number(), end: z.number() })).max(120),
@@ -52,7 +62,7 @@ const assets = z.array(z.object({ id, name: z.string().max(200), have: z.boolean
 /** Shared by the API route and the client, so the two cannot drift apart. */
 export const aiRequest = z.discriminatedUnion("task", [
   /** What to ask the person before writing, and what of theirs to show. */
-  z.object({ task: z.literal("questions"), idea: idea.min(3), tone, lang }),
+  z.object({ task: z.literal("questions"), idea: idea.min(3), tone, lang, about, launch: z.boolean().default(false) }),
   /** A first draft when there are no lines yet, a new version of them when there are. */
   z
     .object({
@@ -62,6 +72,9 @@ export const aiRequest = z.discriminatedUnion("task", [
       lang,
       /** Nobody is filmed, so no line may need the person in the picture. */
       faceless: z.boolean().default(false),
+      about,
+      /** It announces something they made. */
+      launch: z.boolean().default(false),
       answers: z.array(z.object({ question: z.string().max(300), answer: z.string().max(1000) })).max(6),
       assets,
       lines: z.array(z.object({ line, sources: z.array(source).max(6) })).max(20),
@@ -70,7 +83,12 @@ export const aiRequest = z.discriminatedUnion("task", [
     })
     .refine((r) => (r.lines.length ? r.ask.length > 1 : r.idea.length > 2)),
   /** How an approved script gets filmed and edited. */
-  z.object({ task: z.literal("plan"), idea, tone, lang, faceless: z.boolean().default(false), script: z.array(line).min(1).max(20), assets }),
+  z.object({
+    task: z.literal("plan"), idea, tone, lang, faceless: z.boolean().default(false), script: z.array(line).min(1).max(20), assets,
+    recipe: z.enum(RECIPES).default("mix"), motion: z.enum(MOTIONS).default("auto"), hero: hero.nullable().default(null),
+  }),
+  /** Characters the animations could follow. */
+  z.object({ task: z.literal("heroes"), idea, tone, lang, script: z.array(line).min(1).max(20) }),
   scene,
   /** A director looking at one take. */
   z.object({
@@ -80,6 +98,9 @@ export const aiRequest = z.discriminatedUnion("task", [
     direction: z.string().max(600),
     angle: z.enum(ANGLES),
     first: z.boolean(),
+    /** Which take of this line it is, and what was said about the one before. */
+    take: z.number().int().min(1).max(99).default(1),
+    before: z.string().max(300).default(""),
     seconds: z.number().min(0).max(900),
     /** What was heard, and what the app measured. */
     heard: z.string().max(1500),
@@ -107,9 +128,9 @@ export const aiRequest = z.discriminatedUnion("task", [
     tone,
     lang,
   }),
-  /** Other ways to begin, for the person to choose from. */
-  z.object({ task: z.literal("openings"), idea, tone, lang, script: z.array(line).min(1).max(20) }),
-  z.object({ task: z.literal("post"), script: z.array(z.string().max(600)).min(1).max(20), tone, lang }),
+  /** Other ways to begin or to end, for the person to choose from. */
+  z.object({ task: z.literal("openings"), part: z.enum(["opening", "ending"]).default("opening"), idea, tone, lang, about, script: z.array(line).min(1).max(20) }),
+  z.object({ task: z.literal("post"), script: z.array(z.string().max(600)).min(1).max(20), tone, lang, about }),
   z.object({ task: z.literal("voice"), line, by: z.enum(VOICES), lang }),
   /** Only reads in a voice this server copied: `sig` proves it. */
   z.object({ task: z.literal("speak"), line, lang, id: z.string().min(1).max(100), sig: z.string().max(100) }),
@@ -117,6 +138,7 @@ export const aiRequest = z.discriminatedUnion("task", [
   z.object({ task: z.literal("picture"), prompt: z.string().min(1).max(1000), sig: z.string().max(100) }),
 ]);
 export type AiRequest = z.infer<typeof aiRequest>;
+export const heroShape = hero;
 /** What a caller has to give; what has a default may be left out. */
 export type AiAsk = z.input<typeof aiRequest>;
 export type SceneRequest = z.infer<typeof scene>;
@@ -156,7 +178,18 @@ export const written = {
     /** `sources` are numbers from the list the server gives, so a link cannot be made up. */
     lines: z.array(z.object({ line: z.string().min(1), sources: z.array(z.number()) })).min(1),
   }),
+  /** What is written before the editor sees it. The order matters: the lines are built from what comes first. */
+  draft: z.object({
+    angle: z.string(),
+    openings: z.array(z.object({ way: z.string(), line: z.string() })),
+    endings: z.array(z.object({ way: z.string(), line: z.string() })),
+    lines: z.array(z.object({ line: z.string().min(1), sources: z.array(z.number()) })).min(1),
+    reply: z.string(),
+  }),
   plan,
+  heroes: z.object({
+    heroes: z.array(z.object({ name: z.string(), note: z.string(), hair: z.enum(HAIRS), skin: z.number(), top: z.string(), hairColor: z.string(), glasses: z.boolean(), beard: z.boolean() })).min(1),
+  }),
   rewrite: z.object({ line: z.string().min(1) }),
   openings: z.object({ openings: z.array(z.object({ line: z.string().min(1), why: z.string() })).min(1) }),
   post: z.object({ text: z.string().min(1) }),
@@ -167,7 +200,7 @@ export const written = {
     sounds: z.array(z.object({ word: z.string(), kind: z.enum(SOUNDS) })),
     speaks: z.boolean(),
   }),
-  coach: z.object({ verdict: z.enum(["keep", "again"]), good: z.string(), fix: z.string() }),
+  coach: z.object({ score: z.number(), verdict: z.enum(["keep", "again"]), good: z.string(), fix: z.string() }),
   review: z.object({
     verdict: z.string(),
     /** `shot` counts from 1. `ask` is what to tell whoever fixes it. */
@@ -182,6 +215,9 @@ const said = z.object({
   words: z.array(z.object({ text: z.string(), start: z.number(), end: z.number() })),
 });
 
+/** Takes of one line after which the director stops asking for another. */
+export const MAX_TAKES = 3;
+
 /** What the browser gets back. */
 export const aiResults = {
   ...written,
@@ -192,6 +228,7 @@ export const aiResults = {
   plan: plan.extend({
     shots: z.array(planned.extend({ picture: z.object({ prompt: z.string(), sig: z.string() }).nullable() })),
   }),
+  heroes: z.object({ heroes: z.array(hero).min(1) }),
   scene: z.object({ code: z.string(), sounds: written.scene.shape.sounds, speaks: z.boolean() }),
   music: z.object({ audio: z.string().min(1), type: z.string() }),
   voice: said,

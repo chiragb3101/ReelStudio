@@ -86,7 +86,8 @@ export interface Studio {
   ) => Promise<number>;
   listProjects: () => Promise<Project[]>;
   openProject: (id: string) => Promise<void>;
-  startProject: () => Promise<void>;
+  /** A new reel, with anything already known about it. */
+  startProject: (start?: Partial<Pick<Project, "launch">>) => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
 }
 
@@ -555,10 +556,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [flush, show],
   );
 
-  const startProject = useCallback(async () => {
+  const startProject = useCallback<Studio["startProject"]>(async (start) => {
     if (!(await flush()) && !window.confirm(LEAVE)) return;
     putClips(new Map());
-    const fresh = newProject();
+    const fresh = { ...newProject(), ...start };
     saved.current = null;
     setSession((n) => n + 1);
     commit(fresh);

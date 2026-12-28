@@ -47,8 +47,20 @@ const PLAN = {
   ],
 };
 
+const HEROES = ["Mira", "Jonas", "Tara"].map((name, i) => ({
+  name, note: `Loses the week, way ${i + 1}`, hair: ["bun", "short", "long"][i], skin: i + 1, top: "#2E7D6B", hairColor: "#1B1B1B", glasses: i === 1, beard: false,
+}));
+
 interface Asked {
   task: string;
+  part?: string;
+  recipe?: string;
+  motion?: string;
+  hero?: { name: string } | null;
+  light?: boolean;
+  launch?: boolean;
+  about?: string;
+  take?: number;
   line?: string;
   script?: string[];
   lines?: { line: string }[];
@@ -94,7 +106,12 @@ async function standIn(
         return answer({ code: body.now && !body.ask ? body.now : body.ask ? CHANGED : SCENE, sounds: [{ word: "week", kind: "pop" }], speaks: false });
       case "questions":
         return answer(QUESTIONS);
+      case "heroes":
+        return answer({ heroes: HEROES });
+      case "coach":
+        return answer({ score: 6, verdict: "again", good: "Your voice is clear.", fix: "Face the window." });
       case "openings":
+        if (body.part === "ending") return answer({ openings: [{ line: "Send this to whoever plans in their head.", why: "Names one person" }] });
         return answer({
           openings: [
             { line: "By Tuesday my week was already gone.", why: "Drops into the moment" },
@@ -148,8 +165,14 @@ async function draft(page: Page) {
   await expect(page.getByRole("textbox", { name: "Line 1", exact: true })).toHaveValue(LINES[0].line);
 }
 
-async function approve(page: Page) {
+/** Approves the script, and leaves the look and the sound to the app. */
+async function approveIt(page: Page) {
   await page.getByRole("button", { name: "Approve script" }).click();
+  await page.getByRole("button", { name: "Choose for me" }).click();
+}
+
+async function approve(page: Page) {
+  await approveIt(page);
   await page.getByRole("dialog", { name: "Script done" }).getByRole("button", { name: "Film it" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
 }
@@ -360,7 +383,7 @@ test("when the AI fails nothing is lost and there is a way on", async ({ page })
   await page.getByRole("button", { name: "Make it shorter" }).click();
   await expect(page.getByText("No script today.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Ask for a change" })).toHaveValue("Make it shorter");
-  await page.getByRole("button", { name: "Approve script" }).click();
+  await approveIt(page);
   await expect(page.getByText("No plan today.")).toBeVisible();
   await page.getByRole("button", { name: "Film without a plan" }).click();
   await page.getByRole("dialog", { name: "Script done" }).getByRole("button", { name: "Film it" }).click();
@@ -549,7 +572,7 @@ test("without a camera the whole reel is animated, scored and exported", async (
   await page.getByRole("button", { name: "Write a draft" }).click();
   await expect(page.getByRole("textbox", { name: "Line 1", exact: true })).toHaveValue(LINES[0].line);
   expect(asked.find((a) => a.task === "script")).toMatchObject({ lang: "hinglish", faceless: true });
-  await page.getByRole("button", { name: "Approve script" }).click();
+  await approveIt(page);
   await page.getByRole("dialog").getByRole("button", { name: "Cut it" }).click({ timeout: 60_000 });
   await expect(page.getByRole("heading", { level: 1, name: "Cut it" })).toBeVisible();
   // One scene for each line, looked at once by the one who wrote it.
@@ -646,7 +669,7 @@ test("written code cannot reach the network, the storage or the page, and cannot
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Write a draft" }).click();
-  await page.getByRole("button", { name: "Approve script" }).click();
+  await approveIt(page);
   await page.getByRole("dialog").getByRole("button", { name: "Cut it" }).click({ timeout: 60_000 });
   await expect(page.getByText(/didn’t work out/)).toBeVisible({ timeout: 120_000 });
   // The other three were drawn: nothing they tried got through, or they would have complained.
@@ -661,4 +684,153 @@ test("written code cannot reach the network, the storage or the page, and cannot
   // One endless scene takes nothing else with it.
   await page.getByRole("button", { name: "Finish it", exact: true }).click();
   await expect(page.getByRole("button", { name: "Make the video" })).toBeEnabled();
+});
+
+test("the person picks the layout, the style, the character and the sound before anything is planned", async ({ page }) => {
+  const asked = await standIn(page, new Set(), undefined, false, true);
+  await draft(page);
+  await page.getByRole("button", { name: "Approve script" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Where are you in it?" })).toBeVisible();
+  await page.getByRole("button", { name: /^Mostly me/ }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: /^Character/ }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Mira" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Tara" }).click();
+  await page.goBack();
+  await expect(page.getByRole("button", { name: /^Character/ })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  // They are not made up again, and the choice is still there.
+  await expect(page.getByRole("button", { name: "Tara" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "None", exact: true }).click();
+  expect(asked.map((a) => a.task)).toEqual(["questions", "script", "heroes"]);
+  await page.getByRole("button", { name: "Plan my reel" }).click();
+  await page.getByRole("dialog", { name: "Script done" }).getByRole("button", { name: "Film it" }).click();
+  expect(asked.find((a) => a.task === "plan")).toMatchObject({ recipe: "light", motion: "story", hero: { name: "Tara" } });
+  await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
+
+  // A score, once for a take.
+  await page.getByRole("button", { name: /^Shot 1, ready/ }).click();
+  await page.getByRole("button", { name: "How was it?" }).click();
+  await expect(page.getByRole("dialog", { name: "One more take" }).getByText("Face the window.")).toBeVisible();
+  await page.getByRole("dialog", { name: "One more take" }).getByRole("button", { name: "Keep it" }).click();
+  await page.getByRole("button", { name: "How was it?" }).click();
+  await expect(page.getByRole("dialog", { name: "One more take" })).toBeVisible();
+  expect(asked.filter((a) => a.task === "coach")).toHaveLength(1);
+  await page.getByRole("dialog").getByRole("button", { name: "Keep it" }).click();
+  await page.getByRole("button", { name: /^Shot 2,/ }).click();
+  await fillAll(page);
+  await toCut(page);
+
+  // Another layout for all of it, later on.
+  await page.getByRole("button", { name: "Style", exact: true }).click();
+  await page.getByRole("button", { name: /^Music/ }).click();
+  await expect(page.getByRole("dialog", { name: "Music" }).getByRole("switch", { name: "Play music" })).not.toBeChecked();
+  await page.getByRole("dialog", { name: "Music" }).getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: /^Layout/ }).click();
+  await page.getByRole("dialog", { name: "Layout" }).getByRole("button", { name: /^Me on top/ }).click();
+  await expect(page.getByRole("button", { name: /^Layout.*Me on top/ })).toBeVisible();
+  await expect.poll(() => asked.some((a) => a.task === "scene" && a.layout === "below"), { timeout: 30_000 }).toBe(true);
+});
+
+test("someone without a camera can read their own lines", async ({ page }) => {
+  const asked = await standIn(page, new Set(), undefined, false, true);
+  await draft(page);
+  await page.getByRole("button", { name: "Approve script" }).click();
+  await page.getByRole("button", { name: /^No me/ }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: /^Paper/ }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "George" }).click();
+  await expect.poll(() => asked.filter((a) => a.task === "voice").map((a) => [a.by, a.line])).toEqual([["george", LINES[0].line]]);
+  await page.getByRole("button", { name: "I’ll read it myself" }).click();
+  await page.getByRole("button", { name: "Plan my reel" }).click();
+  await page.getByRole("dialog", { name: "Script done" }).getByRole("button", { name: "Film it" }).click();
+  expect(asked.find((a) => a.task === "plan")).toMatchObject({ recipe: "motion", motion: "paper", faceless: true, hero: null });
+  await sayIt(page);
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible();
+  expect(asked.filter((a) => a.task === "voice")).toHaveLength(1);
+});
+
+test("the person picks how the reel ends", async ({ page }) => {
+  const asked = await standIn(page);
+  await draft(page);
+  await page.getByRole("button", { name: "Other endings" }).click();
+  await page.getByRole("dialog", { name: "Pick an ending" }).getByRole("button", { name: /^Send this/ }).click();
+  await expect(page.getByRole("textbox", { name: "Line 4", exact: true })).toHaveValue("Send this to whoever plans in their head.");
+  await page.getByRole("button", { name: "Undo rewrite" }).click();
+  await expect(page.getByRole("textbox", { name: "Line 4", exact: true })).toHaveValue(LINES[3].line);
+  expect(asked.at(-1)).toMatchObject({ task: "openings", part: "ending" });
+});
+
+test("an app is announced from its agent's brief, by somebody the app knows", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const asked = await standIn(page);
+  await page.goto("/");
+  await expect(page.getByRole("textbox", { name: "Your idea" })).toBeVisible();
+  const reels = page.getByRole("button", { name: "My reels" });
+  if (await reels.count()) await reels.click();
+  await page.getByRole("button", { name: /^About you/ }).click();
+  const about = page.getByRole("dialog", { name: "About you" });
+  await about.getByRole("textbox", { name: "Your name" }).fill("Asha");
+  await about.getByRole("textbox", { name: "How you talk" }).fill("Dry, short sentences");
+  await about.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: /^Asha/ })).toBeVisible();
+  // The other one of that name is on the page behind.
+  await (await reels.count() ? page.getByRole("dialog", { name: "My reels" }) : page.getByRole("complementary")).getByRole("button", { name: "Announce an app" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "What are you launching?" })).toBeVisible();
+  await page.getByRole("button", { name: "Copy the prompt for your agent" }).click();
+  await expect(page.getByRole("button", { name: /^Copied/ })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("do not invent users");
+  await page.getByRole("textbox", { name: "Your idea" }).fill("1. What it is: a week on one screen.");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Who is it for?" })).toBeVisible();
+  expect(asked[0]).toMatchObject({ task: "questions", launch: true, about: "Name: Asha\nHow they talk: Dry, short sentences" });
+});
+
+test("a phone films while the computer shows the lines", async ({ page, context }, info) => {
+  test.skip(info.project.name === "phone", "Offered where the reel is open on a computer.");
+  await context.grantPermissions(["clipboard-read", "clipboard-write", "camera", "microphone"]);
+  const asked = await standIn(page);
+  await draft(page);
+  await approve(page);
+  await page.getByRole("button", { name: "Film with your phone" }).click();
+  await expect(page.getByRole("img", { name: "Code to scan with your phone" })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Copy the link instead" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  const address = await page.evaluate(() => navigator.clipboard.readText());
+
+  const phone = await context.newPage();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.goto(address);
+  await expect(phone.getByRole("heading", { level: 1, name: "Your shots" })).toBeVisible({ timeout: 30_000 });
+  const prompter = page.getByRole("dialog", { name: "Prompter" });
+  await expect(prompter.getByText(LINES[0].line)).toBeVisible();
+  await prompter.getByRole("switch", { name: "Score my takes" }).click();
+
+  await phone.getByRole("button", { name: "Start filming" }).click();
+  await expect(prompter.getByText("Ready when you are")).toBeVisible({ timeout: 15_000 });
+  // The test camera shows a green pattern with nobody in it.
+  await expect(phone.getByText("Step into the outline.")).toBeVisible({ timeout: 30_000 });
+  // Recorded from the computer, checked on the phone.
+  await prompter.getByRole("button", { name: "Record" }).click();
+  await expect(prompter.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 10_000 });
+  await phone.waitForTimeout(2500);
+  await prompter.getByRole("button", { name: "Stop" }).click();
+  await phone.getByRole("button", { name: "Use take" }).click();
+  await expect(prompter.getByText("1 of 2 filmed")).toBeVisible({ timeout: 60_000 });
+  await expect(prompter.getByText(/6 out of 10/)).toBeVisible({ timeout: 30_000 });
+  await expect(phone.getByText("Shot 1: 6 out of 10. Face the window.")).toBeVisible();
+  expect(asked.filter((a) => a.task === "coach")).toHaveLength(1);
+
+  // The link works once, and losing the phone loses nothing.
+  const other = await context.newPage();
+  await other.goto(address);
+  await expect(other.getByText(/has been used/)).toBeVisible({ timeout: 15_000 });
+  await phone.close();
+  await expect(page.getByText("Your phone disconnected.", { exact: false })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible();
 });

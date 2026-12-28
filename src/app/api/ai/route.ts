@@ -17,8 +17,9 @@ const FAILED: Record<AiRequest["task"], string> = {
   questions: "We couldn't get your questions ready. Try again in a minute.",
   script: "The script couldn't be written this time. Nothing was lost. Try again in a minute.",
   plan: "Your shots couldn't be planned this time. Nothing was lost. Try again in a minute.",
+  heroes: "No characters came back. Try again, or go on without one.",
   rewrite: "The line couldn't be rewritten. Try again, or change it yourself.",
-  openings: "Other openings couldn't be written. Try again, or change the first line yourself.",
+  openings: "Other lines couldn't be written. Try again, or change it yourself.",
   scene: "That animation couldn't be made. Try again in a minute.",
   coach: "The director couldn't look at that take just now. Try again, or trust your own eye.",
   review: "The review didn't work this time. Try again in a minute.",
@@ -84,7 +85,7 @@ export async function POST(request: Request) {
 
   try {
     // Finish inside maxDuration, so the person gets a sentence and not a gateway error.
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(data.task === "scene" ? 170_000 : data.task === "music" || data.task === "plan" ? 110_000 : 55_000)]);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(data.task === "scene" || data.task === "script" ? 170_000 : data.task === "music" || data.task === "plan" ? 110_000 : 55_000)]);
     return Response.json({ result: await answer(data, { signal, plan }) });
   } catch (e) {
     if (e instanceof PlanError) return fail(429, e.message);

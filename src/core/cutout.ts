@@ -1,5 +1,6 @@
 import type { ImageSegmenter } from "@mediapipe/tasks-vision";
 import type { Picture } from "./draw";
+import { figureIn, type Figure } from "./framing";
 
 /** Finds the person in a picture, on this device. */
 let model: Promise<ImageSegmenter> | null = null;
@@ -40,6 +41,26 @@ export class Cutter {
   private readonly whole = document.createElement("canvas");
 
   constructor(private readonly model: ImageSegmenter) {}
+
+  /** Where somebody is in a picture, and how light it is, 0 to 1. */
+  find(pic: Picture): { figure: Figure | null; light: number } {
+    const h = Math.max(1, Math.round((LOOK_W * pic.height) / pic.width));
+    const { small } = this;
+    small.width = LOOK_W;
+    small.height = h;
+    const look = small.getContext("2d", { willReadFrequently: true });
+    if (!look) return { figure: null, light: 1 };
+    look.drawImage(pic.image, 0, 0, LOOK_W, h);
+    const { data } = look.getImageData(0, 0, LOOK_W, h);
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < data.length; i += 64, n++) sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    const found = this.model.segment(small);
+    const sure = found.confidenceMasks?.[0];
+    const figure = sure ? figureIn(sure.getAsFloat32Array(), sure.width, sure.height) : null;
+    found.close();
+    return { figure, light: sum / n / 255 };
+  }
 
   /** The same picture with everything but the person see-through. Good until the next call. */
   cut(pic: Picture): Picture {

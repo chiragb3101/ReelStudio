@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { faultsOf } from "./craft";
+
+describe("faultsOf", () => {
+  it("leaves a clean draft alone", () => {
+    expect(faultsOf(["I kept losing my week, so I built an app.", "It shows the whole week on one screen.", "Send this to whoever still plans in their head."])).toEqual([]);
+    expect(faultsOf([])).toEqual([]);
+  });
+  it("names what can be measured, by line", () => {
+    const faults = faultsOf(["Here’s the thing nobody ever told me about how to plan a whole week properly.", "It's not a calendar, it's a habit.", "One. Two.", "Three.", "Four."]).join("\n");
+    expect(faults).toContain("Line 1 has 15 words");
+    expect(faults).toContain('Line 1 says "here\'s the thing"');
+    expect(faults).toContain('Line 2 uses "it\'s not this');
+    expect(faults).toContain("Lines 3 to 5 are three fragments");
+  });
+  it("finds a script that is too long, and dashes", () => {
+    const faults = faultsOf(["A short start.", ...Array.from({ length: 9 }, () => Array.from({ length: 15 }, () => "word").join(" ")), "One — two."]).join("\n");
+    expect(faults).toMatch(/words in total is too long/);
+    expect(faults).toContain("has a dash");
+  });
+});

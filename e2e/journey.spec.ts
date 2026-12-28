@@ -328,7 +328,11 @@ test("coming back to a tab picks up what another tab saved", async ({ page, cont
 test("Back closes what is open, even on the first screen", async ({ page }) => {
   await page.goto("about:blank");
   await page.goto("/");
-  await page.getByRole("button", { name: "My reels" }).click();
+  // Where there is room the list of reels is always there, so something in it is opened instead.
+  await expect(page.getByRole("heading", { level: 1, name: "Write it" })).toBeVisible();
+  const reels = page.getByRole("button", { name: "My reels" });
+  await ((await reels.count()) ? reels : page.getByRole("button", { name: /^About you/ })).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1, name: "Write it" })).toBeVisible();

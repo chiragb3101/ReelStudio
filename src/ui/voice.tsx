@@ -238,7 +238,7 @@ export function PickVoice({ onPick, close }: { onPick: (voice: MadeVoice) => voi
 }
 
 /** Copies the person's own voice, after they say aloud that they agree. */
-function CopyVoice({ onDone, close }: { onDone: () => void; close: () => void }) {
+export function CopyVoice({ onDone, close }: { onDone: () => void; close: () => void }) {
   const recorder = useRecorder();
   const [read, setRead] = useState<Challenge | null>(null);
   const [busy, setBusy] = useState(false);

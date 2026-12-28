@@ -27,6 +27,7 @@ import {
 import { Camera } from "./camera";
 import { useRewards } from "./rewards";
 import { CoachSheet } from "./review-sheet";
+import { PairSheet } from "./pair-sheet";
 import { SceneThumb } from "./scene";
 import { PickVoice, SayIt } from "./voice";
 
@@ -230,7 +231,7 @@ export function ShootStep() {
   const [coached, setCoached] = useState(false);
   const [drag, setDrag] = useState(false);
   const [jobs, setJobs] = useState<Record<string, string>>({});
-  const [sheet, setSheet] = useState<"more" | "onetake" | null>(null);
+  const [sheet, setSheet] = useState<"more" | "onetake" | "phone" | null>(null);
   const queue = useRef(Promise.resolve());
   const input = useRef<HTMLInputElement>(null);
   const target = useRef("");
@@ -488,6 +489,13 @@ export function ShootStep() {
           })}
         </ol>
       )}
+      {list.some((s) => s.line.trim() && (!s.role || s.role === "camera")) && !all && (
+        // On a phone the camera is already in the hand.
+        <Button variant="quiet" className="mt-3 -ml-5 hidden self-start lg:pointer-fine:inline-flex" onClick={() => setSheet("phone")}>
+          <Icon name="camera" />
+          Film with your phone
+        </Button>
+      )}
       <div aria-live="polite">
         {list.map((s, i) =>
           jobs[s.id] && jobs[s.id] !== "busy" ? (
@@ -646,6 +654,7 @@ export function ShootStep() {
           )
         )}
       </Dialog>
+      {sheet === "phone" && <PairSheet add={(s, file) => add(s, file, `Take ${list.findIndex((x) => x.id === s.id) + 1}`, true)} close={() => setSheet(null)} />}
       {sheet === "onetake" && <OneTake close={() => setSheet(null)} />}
       {replay && preview && (
         <Dialog open title="Replay" onClose={() => setReplay(false)}>
