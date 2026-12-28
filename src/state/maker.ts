@@ -6,7 +6,9 @@ import { tidyGraphic } from "@/core/graphics";
 import { TEMPO } from "@/core/synth";
 import { estimateCaptions } from "@/core/listen";
 import { importPicture, importVoice, UserError } from "@/core/media";
+import { aboutOf, myProfile } from "@/core/profile";
 import { isFilmed, needsVoice, newBrief, newId, ownTakes, plainWords, relined, voiceOf } from "@/core/project";
+import { BED_VOLUME, DEFAULT_SETUP } from "@/core/setup";
 import type { Asset, Clip, Graphic, MadeVoice, Project, Shot } from "@/core/types";
 import { shows, useStudio, type Studio } from "./studio";
 
@@ -115,8 +117,8 @@ const listed = (p: Project) =>
 
 /** What only the person can know, before anything is written. */
 async function question(studio: Studio, signal: AbortSignal) {
-  const { id, idea, tone, language: lang } = studio.peek();
-  const made = await askAi({ task: "questions", idea, tone, lang }, signal);
+  const { id, idea, tone, language: lang, launch } = studio.peek();
+  const made = await askAi({ task: "questions", idea, tone, lang, about: aboutOf(myProfile()), launch: !!launch }, signal);
   signal.throwIfAborted();
   if (!studio.isOpen(id)) return;
   studio.update((p) => ({
@@ -145,6 +147,8 @@ async function script(studio: Studio, ask: string, signal: AbortSignal) {
       tone: before.tone,
       lang: before.language,
       faceless: !!before.faceless,
+      about: aboutOf(myProfile()),
+      launch: !!before.launch,
       answers: brief.questions
         .filter((q) => q.answer.trim())
         .map((q) => ({ question: q.text.slice(0, 300), answer: q.answer.trim().slice(0, 1000) })),
@@ -184,8 +188,20 @@ async function script(studio: Studio, ask: string, signal: AbortSignal) {
 async function plan(studio: Studio, signal: AbortSignal) {
   const { id, ...before } = studio.peek();
   const lines = checked({ ...before, id });
+  const setup = before.setup ?? DEFAULT_SETUP;
   const made = await askAi(
-    { task: "plan", idea: before.idea, tone: before.tone, lang: before.language, faceless: !!before.faceless, script: lines.map((s) => s.line.trim()), assets: listed({ ...before, id }).filter((a) => a.have || !before.faceless) },
+    {
+      task: "plan",
+      idea: before.idea,
+      tone: before.tone,
+      lang: before.language,
+      faceless: !!before.faceless,
+      script: lines.map((s) => s.line.trim()),
+      assets: listed({ ...before, id }).filter((a) => a.have || !before.faceless),
+      recipe: before.faceless ? "motion" : setup.recipe,
+      motion: setup.motion,
+      hero: setup.hero,
+    },
     signal,
   );
   signal.throwIfAborted();
@@ -210,7 +226,7 @@ async function plan(studio: Studio, signal: AbortSignal) {
       // The look and the music are chosen once. After that they are the person's.
       style: again ? p.style : { ...p.style, accent: ACCENTS[made.accent], lettering },
       look: again ? (p.look ?? look) : look,
-      music: again || p.music ? p.music : { mood: made.music.mood, bpm: TEMPO[made.music.mood], prompt: made.music.prompt, clipId: null, volume: 0.5 },
+      music: again || p.music ? p.music : { mood: made.music.mood, bpm: TEMPO[made.music.mood], prompt: made.music.prompt, clipId: null, volume: BED_VOLUME[setup.bed], ...(setup.bed === "none" ? { off: true } : {}) },
       cover: { ...p.cover, title: p.cover.title ?? (made.title.trim() || null) },
       postText: p.postText ?? (made.post.trim() || null),
       checked: [],
@@ -218,7 +234,8 @@ async function plan(studio: Studio, signal: AbortSignal) {
   });
 }
 
-async function read(line: string, by: MadeVoice, lang: string, signal: AbortSignal) {
+/** A line in one of the voices there are. */
+export async function readAloud(line: string, by: MadeVoice, lang: string, signal: AbortSignal) {
   if (by !== "mine") return askAi({ task: "voice", line, by, lang }, signal);
   const mine = myVoice();
   if (!mine) throw new UserError("Your copied voice isn't on this device. Copy it again, or record the line.");
@@ -234,7 +251,7 @@ async function speak(studio: Studio, shot: Shot, signal: AbortSignal) {
   const project = studio.peek();
   const by = voiceOf(project);
   const line = shot.line.trim();
-  const said = await read(line, by, project.language, signal);
+  const said = await readAloud(line, by, project.language, signal);
   const clip = await importVoice(said.audio, said.type, project.id);
   const words = said.words.length
     ? withScriptSpelling(said.words, line)

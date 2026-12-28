@@ -10,6 +10,7 @@ export const CENTS: Record<AiRequest["task"], number> = {
   /** Includes looking facts up on the web. */
   script: 5,
   plan: 4,
+  heroes: 1,
   rewrite: 1,
   openings: 1,
   post: 1,
@@ -26,6 +27,8 @@ export const costOf = (r: AiRequest): number => {
   if (r.task === "speak") return Math.max(CENTS.speak, Math.ceil(r.line.length / 40));
   // Looking a scene over mostly reads; writing one is what costs.
   if (r.task === "scene" && r.now && !r.ask && r.frames.length) return 3;
+  // A first draft is written, and then edited.
+  if (r.task === "script" && !r.lines.length) return CENTS.script + 3;
   return CENTS[r.task];
 };
 /** Copying a voice costs little, but the account holds only so many. */

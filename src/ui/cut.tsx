@@ -6,15 +6,17 @@ import { captionByHand, LANGUAGES } from "@/core/listen";
 import type { Segment } from "@/core/timeline";
 import { FPS, MAX_REEL_SECONDS, type CaptionLook, type Lettering, type MadeVoice, type Shot, VOICES, type Word } from "@/core/types";
 import { myVoice } from "@/core/ai";
+import { DEFAULT_SETUP, relayout } from "@/core/setup";
 import { hasScene, needsVoice, plainWords, voiceOf } from "@/core/project";
 import { ACCENTS as MADE_ACCENTS, useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
 import { useWorkshop } from "@/state/workshop";
-import { AnimationSheet } from "./animation-sheet";
+import { AnimationSheet, LayoutIcon } from "./animation-sheet";
 import { GraphicSheet } from "./graphic-sheet";
 import {
   ActionBar,
   Button,
+  Dialog,
   Icon,
   Notice,
   Poster,
@@ -31,6 +33,7 @@ import { musicName, MusicSheet } from "./music-sheet";
 import { ReviewSheet } from "./review-sheet";
 import { useRewards } from "./rewards";
 import { SceneThumb } from "./scene";
+import { RECIPE_NAMES, Tile } from "./setup";
 import { Trim } from "./trim";
 import { VOICE_NAMES } from "./voice";
 import { useListening } from "./use-listening";
@@ -286,10 +289,40 @@ function ShotPanel({
   );
 }
 
+/** The same layout for every shot they filmed. One shot alone is changed in its own sheet. */
+function LayoutSheet({ close }: { close: () => void }) {
+  const { project, update } = useStudio();
+  const setup = project.setup ?? DEFAULT_SETUP;
+  return (
+    <Dialog open title="Layout" onClose={close}>
+      <p className="-mt-2 mb-4 text-soft">For every shot you’re in. Animations that no longer fit are made again.</p>
+      <div role="group" aria-label="Layout" className="grid grid-cols-2 gap-2">
+        {(["top", "bottom", "light", "none"] as const).map((r) => (
+          <Tile
+            key={r}
+            on={setup.recipe === r}
+            name={RECIPE_NAMES[r].name}
+            what={RECIPE_NAMES[r].what}
+            onClick={() => {
+              update((p) => ({ shots: relayout(p.shots, setup.recipe, r), setup: { ...(p.setup ?? DEFAULT_SETUP), recipe: r } }));
+              close();
+            }}
+          >
+            <span className="grid h-20 place-items-center">
+              <LayoutIcon layout={RECIPE_NAMES[r].icon} light={r === "light"} />
+            </span>
+          </Tile>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
 function LookPanel({ onListen, onMusic, busy }: { onListen: () => void; onMusic: () => void; busy: boolean }) {
   const { project, ai, clips, update } = useStudio();
   const { style } = project;
   const [mine] = useState(() => !!myVoice());
+  const [placing, setPlacing] = useState(false);
   const set = (patch: Partial<typeof style>) => update((p) => ({ style: { ...p.style, ...patch } }));
   return (
     <div className="grid gap-4">
@@ -300,6 +333,10 @@ function LookPanel({ onListen, onMusic, busy }: { onListen: () => void; onMusic:
           detail={musicName(project.music, project.music?.clipId ? clips.get(project.music.clipId)?.name : undefined)}
           onClick={onMusic}
         />
+        {ai && project.shots.some((s) => s.clipId && s.role === "camera") && (
+          <Row icon="film" label="Layout" detail={RECIPE_NAMES[project.setup?.recipe ?? "mix"].name} onClick={() => setPlacing(true)} />
+        )}
+        {placing && <LayoutSheet close={() => setPlacing(false)} />}
       </div>
       {ai && project.shots.some((s) => s.voice && s.voice.by !== "me") && (
         <Segmented<MadeVoice>
@@ -506,7 +543,7 @@ export function CutStep() {
   };
   const mute = project.shots.filter((s) => needsVoice(s, voiceOf(project)));
   /** Lines that are the person's to say: planned that way, or said by them before. */
-  const unsaid = mute.filter((s) => (s.role && !s.voice && !project.faceless) || s.voice?.by === "me");
+  const unsaid = mute.filter((s) => (s.role && !s.voice && (!project.faceless || project.setup?.reader === "me")) || s.voice?.by === "me");
   const blank = project.shots.filter((s) => !s.role && !s.clipId && !s.picture && s.pictureIdea);
   const unedited = segments.length > 0 && segments.every((s) => !s.shot.planned && !hasScene(s.shot)) && project.shots.some((s) => s.line.trim());
   const offer = unsaid.length

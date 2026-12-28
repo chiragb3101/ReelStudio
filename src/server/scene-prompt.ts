@@ -1,5 +1,5 @@
 import type { SceneRequest } from "@/core/ai-contract";
-import { SOUNDS, type Layout } from "@/core/types";
+import { SOUNDS, type Layout, type Motion } from "@/core/types";
 import { captionBand, safeArea } from "@/core/safe";
 
 /** What a scene may use. Has to match `kit` in public/stage.js; scene-prompt.test.ts compares the names. */
@@ -58,6 +58,22 @@ const PLACE: Record<Layout | "scene", string> = {
   corner: "The scene is the whole picture, 1080 by 1920, and the person is in a card in the lower left corner (x 60 to 560, y 1080 to 1640) with captions above it. Beside the card there is only ground and small things. Fill it, starting with ground(), and let the picture fill the upper half, y 210 to 860: it is the main thing, large, never empty.",
 };
 
+/** When the person wants to be the picture, and the animation only a hand pointing at things. */
+const LIGHT = `This reel keeps its animation light, and that beats everything said above about size, filling the stage and constant change:
+- One small thing at a time, two in the whole scene at most: a key word, a figure, one object, an arrow or an underline.
+- Each arrives on the word it belongs to, stays 0.8 to 1.6 seconds and leaves again as crisply. For at least half of the shot the stage is empty, and that is right.
+- Together they never cover more than an eighth of the picture. Lettering of 90 to 150. Nothing in the middle, no panels, no backgrounds.`;
+
+/** The style the person chose, in terms of what to draw. */
+const STYLE: Record<Motion, string> = {
+  auto: "",
+  type: "Style, chosen by the person: big type. Lettering is the picture: words stack to the edges, slam in, stretch, get struck through, swap colour on the beat. At most one object. Only C.bg, C.ink and C.accent.",
+  screens: "Style, chosen by the person: clean screens. Calm light ground, recreated interfaces with believable contents built from phone(), browser(), chat() and rect() with r 24 to 40, thin outlines, soft small shadows, a cursor or tap doing things. Plenty of air. Moves are smooth and exact, without wobble.",
+  paper: "Style, chosen by the person: paper cut-outs. Every shape is flat with a hard offset copy of itself in rgba(0,0,0,.22), 14 right and 18 down, and slightly irregular edges made with path(). Layers overlap like a pop-up book; things slide in from the edges, tilt a little and settle. No outlines, no soft shadows.",
+  sketch: "Style, chosen by the person: hand-drawn. Paper-white ground, everything is a marker line of width 8 to 14 that draws itself with line({p,curve:true}) or path() strokes, a little uneven using rnd(); few flat fills, circles and underlines around what matters, C.pop as the one marker colour. Redraw the wobble about 6 times a second with rnd(Math.floor(t*6)+i), at most 3 pixels.",
+  story: "Style, chosen by the person: a character story. The hero is in the picture, doing or feeling what the line says in a place with a few telling objects; mood and arms change on the word that causes it.",
+};
+
 const LANGUAGE: Record<string, string> = {
   en: "",
   hinglish: "The viewers speak Hinglish. Any words you add beyond the line are short Hinglish in Latin letters, the way people text.",
@@ -114,19 +130,21 @@ export function scenePrompt(r: SceneRequest, icons: string): { system: string; u
     r.after && `The shot after shows: ${r.after}`,
   ].filter(Boolean).join("\n");
   const band = captionBand(r.layout, 0.72);
-  const place = `${PLACE[r.layout]} SAFE is x ${safe.x}, y ${safe.y}, w ${safe.w}, h ${safe.h}. Unless speaks is true, captions cover y ${band.y} to ${band.y + band.h}: keep faces, lettering and whatever the line is about out of that strip.
-${r.first ? "This is the first shot. Its very first frame decides whether a stranger stops scrolling, so at t = 0 the picture is already striking, complete and in motion, and says without sound what this is about in at most 5 big words: the concrete thing or number from the line, never a vague label. Nothing may start from an empty stage.\n" : "Something is already on the stage at t = 0.\n"}${r.last ? "This is the last shot: whatever it builds up to, lettering included, is complete by ${Math.max(0.6, r.seconds - 1.3).toFixed(1)} seconds and then holds to the end.\n" : ""}${LANGUAGE[r.lang] ?? `Any words you add beyond the line are in the language of the line (${r.lang}).`}`;
+  const manner = r.light ? `${LIGHT}\n` : STYLE[r.motion] && `${STYLE[r.motion]}\n`;
+  const place = `${PLACE[r.layout]}\n${manner}SAFE is x ${safe.x}, y ${safe.y}, w ${safe.w}, h ${safe.h}. Unless speaks is true, captions cover y ${band.y} to ${band.y + band.h}: keep faces, lettering and whatever the line is about out of that strip.
+${r.first ? "This is the first shot. Its very first frame decides whether a stranger stops scrolling, so at t = 0 the picture is already striking, complete and in motion, and says without sound what this is about in at most 5 big words: the concrete thing or number from the line, never a vague label. Nothing may start from an empty stage.\n" : r.light ? "" : "Something is already on the stage at t = 0.\n"}${r.last ? "This is the last shot: whatever it builds up to, lettering included, is complete a second and a half before D and then holds to the end.\n" : ""}${LANGUAGE[r.lang] ?? `Any words you add beyond the line are in the language of the line (${r.lang}).`}`;
   const give = `speaks: true only if the scene itself shows every spoken word large with say() or text(); then no captions are added. When false, captions with the spoken words appear on top of the picture, so do not write the line out as well.
 sounds: up to 4 effects on the moments that matter, each under a word of the line exactly as spelled there, or "" for the start. Kinds: ${SOUNDS.join(", ")}. boom for the one big hit, pop for small things arriving, whoosh for something flying, ding for a good result, tick for counting, riser only to lead up to a hit.`;
 
   if (!r.now) {
     return { system, user: `Write the scene for one shot.\n${place}\n${wrap(brief)}\nReturn code: the whole scene, at most 130 lines. edits: [].\n${give}` };
   }
+  const quiet = r.light ? " This one is meant to be sparse: an empty stage between two small things is right, too much is wrong." : "";
   const why = r.error && !r.frames.length
     ? `It failed: ${wrap(r.error)}\nFind the cause and repair it without changing what the scene shows.`
     : r.ask
       ? `Change it the way the person asks, and keep everything else as it is.\n${wrap(`They ask: ${r.ask}`)}`
-      : `The pictures are frames of it in order, from its first moment to its last${r.layout === "over" ? "; the grey area stands for the person's video" : r.layout === "behind" || r.layout === "corner" ? "; the grey shape stands for the person" : ""}. Look at them like a strict art director. Repair whatever is really wrong: words or things overlapping, cut off, off centre, outside SAFE, too small, too empty, low contrast, a dull first frame, nothing happening for long, a picture that does not say what the line says. Do not touch what works. If it is good, return code "" and no edits.${r.error ? `\nMeasured while drawing, so look closely at these and repair each one that shows: ${wrap(r.error)}` : ""}`;
+      : `The pictures are frames of it in order, from its first moment to its last${r.layout === "over" ? "; the grey area stands for the person's video" : r.layout === "behind" || r.layout === "corner" ? "; the grey shape stands for the person" : ""}. Look at them like a strict art director. Repair whatever is really wrong: words or things overlapping, cut off, off centre, outside SAFE, too small, too empty, low contrast, a dull first frame, nothing happening for long, a picture that does not say what the line says. Do not touch what works. If it is good, return code "" and no edits.${quiet}${r.error ? `\nMeasured while drawing, so look closely at these and repair each one that shows: ${wrap(r.error)}` : ""}`;
   return {
     system,
     user: `Here is a scene you wrote for one shot.\n${place}\n${wrap(brief)}\nThe scene now:\n${wrap(r.now)}\n${why}

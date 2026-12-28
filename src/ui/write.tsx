@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
 import type { AiResult } from "@/core/ai-contract";
+import { aboutOf, myProfile } from "@/core/profile";
 import { countWords, figures, isApproved, newShot, speakingSeconds, splitIntoLines, withoutLost } from "@/core/project";
 import { MAX_REEL_SECONDS, type Shot, type Source } from "@/core/types";
 import { useMaker } from "@/state/maker";
@@ -20,6 +21,7 @@ import {
   useErrorText,
 } from "./kit";
 import { useRewards } from "./rewards";
+import { SetupFlow } from "./setup";
 
 const prompts = [
   "What would make someone stop scrolling?",
@@ -48,6 +50,7 @@ export function WriteStep() {
   const { advance } = useRewards();
   const maker = useMaker();
   const [byHand, setByHand] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState("");
   const errorText = useErrorText();
   const { brief, shots } = project;
@@ -72,8 +75,11 @@ export function WriteStep() {
   }
   async function approve() {
     update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
+    // How it looks and sounds is asked once a reel, now that it is known what it says.
+    if (!peek().setup?.done) return setChoosing(true);
+    setChoosing(false);
     if (!(await run(maker.plan))) return;
-    if (!peek().faceless) return advance("shoot");
+    if (!peek().faceless || peek().setup?.reader === "me") return advance("shoot");
     // Nothing to film: the lines are read out, and it goes straight to the cut. A voice that failed is offered there again.
     await run(maker.fill);
     advance("cut");
@@ -82,6 +88,7 @@ export function WriteStep() {
   const { making } = maker;
   // While a script is being changed it stays on screen, with the conversation.
   if (making && !(making.stage === "writing" && shots.length)) return <Working making={making} stop={maker.stop} />;
+  if (choosing) return <SetupFlow onDone={() => void approve()} onBack={() => setChoosing(false)} />;
   if (ai && !byHand && !shots.length) {
     if (brief && brief.questions.length + brief.assets.length > 0 && brief.at >= 0) {
       return (
@@ -121,6 +128,8 @@ export function WriteStep() {
   );
 }
 
+type Part = "opening" | "ending";
+
 const IDEAS = ["Make it shorter", "Add a fact with a source", "Sound more like me"];
 
 /** Asking for changes, next to the script they change. */
@@ -128,12 +137,12 @@ function Chat({
   revising,
   onAsk,
   onStop,
-  onOpenings,
+  onOther,
 }: {
   revising: boolean;
   onAsk: (ask: string) => Promise<boolean>;
   onStop: () => void;
-  onOpenings: () => void;
+  onOther: (part: Part) => void;
 }) {
   const { project } = useStudio();
   const chat = project.brief?.chat ?? [];
@@ -181,8 +190,11 @@ function Chat({
       </div>
       {chat.length < 3 && !revising && (
         <div role="group" aria-label="Suggestions" className="-mx-6 mt-3 flex gap-2 overflow-x-auto px-6 [scrollbar-width:none]">
-          <button type="button" className="chip shrink-0" onClick={onOpenings}>
+          <button type="button" className="chip shrink-0" onClick={() => onOther("opening")}>
             Other openings
+          </button>
+          <button type="button" className="chip shrink-0" onClick={() => onOther("ending")}>
+            Other endings
           </button>
           {IDEAS.map((t) => (
             <button key={t} type="button" className="chip shrink-0" onClick={() => void send(t)}>
@@ -214,8 +226,13 @@ function Chat({
   );
 }
 
-/** Different ways to begin, to pick one from. */
-function Openings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (line: string) => void; close: () => void }) {
+const PARTS: Record<Part, { title: string; wait: string }> = {
+  opening: { title: "Pick an opening", wait: "Trying a few ways to begin…" },
+  ending: { title: "Pick an ending", wait: "Trying a few ways to end…" },
+};
+
+/** Different ways to begin or end, to pick one from. */
+function Others({ part, shots, onPick, close }: { part: Part; shots: readonly Shot[]; onPick: (line: string) => void; close: () => void }) {
   const { project } = useStudio();
   const { idea, tone, language: lang } = project;
   const [offers, setOffers] = useState<AiResult<"openings">["openings"]>([]);
@@ -223,6 +240,8 @@ function Openings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (l
   const errorText = useErrorText();
   const [asked] = useState(() => ({
     task: "openings" as const,
+    part,
+    about: aboutOf(myProfile()),
     idea: idea.trim().slice(0, 4000),
     tone,
     lang,
@@ -241,7 +260,7 @@ function Openings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (l
     return () => control.abort();
   }, [asked, errorText]);
   return (
-    <Dialog open title="Pick an opening" onClose={close}>
+    <Dialog open title={PARTS[part].title} onClose={close}>
       {error ? (
         <Notice tone="error">{error}</Notice>
       ) : offers.length ? (
@@ -258,7 +277,7 @@ function Openings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (l
       ) : (
         <p role="status" className="flex items-center gap-3 py-6">
           <span className="spinner" />
-          Trying a few ways to begin…
+          {PARTS[part].wait}
         </p>
       )}
     </Dialog>
@@ -320,7 +339,7 @@ function Lines({
   const busy = rewriting || revising;
   const [undos, setUndos] = useState<Record<string, Required<Pick<Shot, "line" | "sources">> & { result: string }>>({});
   const [menu, setMenu] = useState(false);
-  const [opening, setOpening] = useState(false);
+  const [other, setOther] = useState<Part>();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const pendingFocus = useRef<{ id: string; pos: number } | null>(null);
@@ -434,10 +453,10 @@ function Lines({
       setBusy(false);
     }
   }
-  /** The opening goes in as a rewrite of the first line, so it can be undone the same way. */
-  function openWith(line: string) {
-    setOpening(false);
-    const i = shots.findIndex((s) => s.line.trim());
+  /** It goes in as a rewrite of the first or last line, so it can be undone the same way. */
+  function swapIn(part: Part, line: string) {
+    setOther(undefined);
+    const i = part === "opening" ? shots.findIndex((s) => s.line.trim()) : shots.findLastIndex((s) => s.line.trim());
     const old = shots[i];
     if (!old) return;
     setUndos((previous) => ({ ...previous, [old.id]: { line: old.line, sources: old.sources ?? [], result: line } }));
@@ -599,8 +618,8 @@ function Lines({
           Undo the last change
         </Button>
       )}
-      {ai && written.length > 0 && <Chat revising={revising} onAsk={change} onStop={onStop} onOpenings={() => setOpening(true)} />}
-      {opening && <Openings shots={shots} onPick={openWith} close={() => setOpening(false)} />}
+      {ai && written.length > 0 && <Chat revising={revising} onAsk={change} onStop={onStop} onOther={setOther} />}
+      {other && <Others part={other} shots={shots} onPick={(line) => swapIn(other, line)} close={() => setOther(undefined)} />}
       <ActionBar>
         {ai && written.length > 0 && !approved ? (
           <Button variant="primary" size="lg" disabled={busy} onClick={onApprove}>
@@ -653,7 +672,18 @@ function Lines({
               disabled={busy}
               onClick={() => {
                 setMenu(false);
-                setOpening(true);
+                setOther("opening");
+              }}
+            />
+          )}
+          {ai && written.length > 1 && active === written.at(-1) && (
+            <Row
+              icon="spark"
+              label="Other endings"
+              disabled={busy}
+              onClick={() => {
+                setMenu(false);
+                setOther("ending");
               }}
             />
           )}

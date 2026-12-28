@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { SPOKEN, TONES, type Asset, type Brief, type Question, type Spoken, type Tone } from "@/core/types";
+import { AGENT_PROMPT } from "@/core/launch";
 import type { Making } from "@/state/maker";
 import { useStudio } from "@/state/studio";
 import { ActionBar, Button, Dialog, Icon, IconButton, Notice, PasteHint, Poster, Row, Segmented, StepHead, useBackGuard, useErrorText, usePastedFiles } from "./kit";
@@ -32,17 +33,44 @@ export function Idea({
   onVideo: () => void;
 }) {
   const { project, update } = useStudio();
-  const { idea, tone, language, faceless } = project;
+  const { idea, tone, language, faceless, launch } = project;
   const [picking, setPicking] = useState(false);
+  const [copied, setCopied] = useState(false);
+  /** Shown to copy by hand where the browser will not. */
+  const [prompting, setPrompting] = useState(false);
   return (
     <div className="page">
-      <StepHead title="What’s your reel about?" />
+      {launch ? (
+        <>
+          <StepHead title="What are you launching?">The agent that built it knows it best. Give it this prompt, and paste its answer here.</StepHead>
+          <Button
+            size="lg"
+            className="mb-4 w-full"
+            onClick={() =>
+              void navigator.clipboard.writeText(AGENT_PROMPT).then(
+                () => setCopied(true),
+                () => setPrompting(true),
+              )
+            }
+          >
+            <Icon name={copied ? "check" : "copy"} />
+            <span aria-live="polite">{copied ? "Copied. Paste it to your agent" : "Copy the prompt for your agent"}</span>
+          </Button>
+          {prompting && (
+            <Dialog open title="The prompt" onClose={() => setPrompting(false)}>
+              <textarea readOnly rows={12} aria-label="The prompt" value={AGENT_PROMPT} onFocus={(e) => e.target.select()} className="field resize-none text-sm" />
+            </Dialog>
+          )}
+        </>
+      ) : (
+        <StepHead title="What’s your reel about?" />
+      )}
       <textarea
         aria-label="Your idea"
         rows={4}
         maxLength={4000}
         value={idea}
-        placeholder="I built an app that plans my week"
+        placeholder={launch ? "Paste the brief, or tell it yourself" : "I built an app that plans my week"}
         onChange={(e) => update({ idea: e.target.value })}
         className="field min-h-40 resize-none rounded-3xl! p-6! text-xl! leading-8"
       />
@@ -82,12 +110,20 @@ export function Idea({
       </Dialog>
       {error && <Notice tone="error">{error}</Notice>}
       <div className="mt-2 -ml-5 flex flex-wrap">
-        <Button variant="quiet" onClick={onWrite}>
-          <Icon name="text" />
-          Write it myself
-        </Button>
-        <Button variant="quiet" onClick={onVideo}>
-          <Icon name="upload" />I have a video
+        {!launch && (
+          <>
+            <Button variant="quiet" onClick={onWrite}>
+              <Icon name="text" />
+              Write it myself
+            </Button>
+            <Button variant="quiet" onClick={onVideo}>
+              <Icon name="upload" />I have a video
+            </Button>
+          </>
+        )}
+        <Button variant="quiet" onClick={() => update({ launch: !launch })}>
+          <Icon name={launch ? "back" : "share"} />
+          {launch ? "Something else" : "Announce an app"}
         </Button>
       </div>
       <ActionBar>

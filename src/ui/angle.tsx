@@ -1,4 +1,5 @@
-import type { Angle } from "@/core/types";
+import { zoneOf } from "@/core/framing";
+import type { Angle, Layout } from "@/core/types";
 
 /** Where things go in the frame, as plain outlines on a 9:16 viewfinder. */
 const GUIDES: Record<Angle, string> = {
@@ -12,11 +13,11 @@ const GUIDES: Record<Angle, string> = {
   walk: "M45 38c12 0 18 9 18 22s-7 28-18 28-18-15-18-28 6-22 18-22zM12 134c2-18 12-26 26-28M78 134c-2-18-12-26-26-28M14 146h18M40 146h10M58 146h18",
 };
 
-export function AngleGuide({ angle, className = "", dashed = false }: { angle: Angle; className?: string; dashed?: boolean }) {
+export function AngleGuide({ angle, className = "", dashed = false, bust = false }: { angle: Angle; className?: string; dashed?: boolean; /** Only head and shoulders, for a layout that shows no more. */ bust?: boolean }) {
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 90 160"
+      viewBox={bust ? "0 18 90 112" : "0 0 90 160"}
       className={className}
       fill="none"
       stroke="currentColor"
@@ -27,5 +28,26 @@ export function AngleGuide({ angle, className = "", dashed = false }: { angle: A
     >
       <path d={GUIDES[angle]} />
     </svg>
+  );
+}
+
+/** Angles that show a face, whose guide has a head and shoulders to line up with. */
+const FACES: readonly Angle[] = ["close", "waist", "full", "walk"];
+
+/** The part of the take the reel will show, and where to be in it. The rest is dimmed. */
+export function Framing({ angle, layout }: { angle: Angle; layout: Layout | undefined }) {
+  const { top, bottom, clear } = zoneOf(layout);
+  const bust = bottom - top < 0.7 && FACES.includes(angle);
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/2 aspect-9/16 -translate-x-1/2 text-white/85">
+      {top > 0 && <div className="absolute inset-x-0 top-0 bg-stage/50" style={{ height: `${top * 100}%` }} />}
+      {bottom < 1 && <div className="absolute inset-x-0 bottom-0 bg-stage/50" style={{ height: `${(1 - bottom) * 100}%` }} />}
+      {(top > 0 || bottom < 1) && (
+        <div className="absolute inset-x-0 border-y border-dashed border-white/70" style={{ top: `${top * 100}%`, bottom: `${(1 - bottom) * 100}%` }} />
+      )}
+      <div className="absolute inset-x-0" style={{ top: `${(clear + 0.02) * 100}%`, bottom: `${(1 - bottom) * 100}%` }}>
+        <AngleGuide angle={bust ? "close" : angle} bust={bust} dashed className="size-full" />
+      </div>
+    </div>
   );
 }

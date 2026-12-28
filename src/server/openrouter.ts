@@ -1,7 +1,9 @@
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
-import { aiResults, written, type AiRequest, type AiResult, type WritingTask } from "@/core/ai-contract";
+import { aiResults, heroShape, MAX_TAKES, written, type AiRequest, type AiResult, type WritingTask } from "@/core/ai-contract";
 import { tidyColours } from "@/core/look";
+import { fitRecipe } from "@/core/setup";
+import { faultsOf } from "./craft";
 import { readUpTo } from "./read";
 import type { Plan } from "@/core/plans";
 import { canCopyVoices, readStock, speak } from "./elevenlabs";
@@ -67,9 +69,9 @@ const messages = ({ system, user }: { system: string; user: string }, pictures: 
   },
 ];
 
-const ROOM: Partial<Record<WritingTask, number>> = { plan: 12_000, script: 3000, scene: 10_000 };
+const ROOM: Partial<Record<WritingTask, number>> = { plan: 12_000, script: 6000, draft: 8000, scene: 10_000 };
 /** How hard to think. Pictures in motion are worth it; the rest should come back quickly. */
-const EFFORT: Partial<Record<WritingTask, "low" | "medium">> = { plan: "low", scene: "low" };
+const EFFORT: Partial<Record<WritingTask, "low" | "medium">> = { plan: "low", scene: "low", draft: "low", script: "low" };
 
 async function write<T extends WritingTask>(
   task: T,
@@ -164,6 +166,21 @@ async function research(request: Of<"script">, { signal, plan }: Job): Promise<{
 
 const link = aiResults.script.shape.lines.element.shape.sources.element;
 
+/** Written once with several ways to open and end, then gone over by an editor who sees what was measured in it. */
+async function firstDraft(request: Of<"script">, found: Found[], findings: string, job: Job): Promise<z.infer<(typeof written)["script"]>> {
+  const draft = await write("draft", scriptPrompt(request, found, findings), job);
+  try {
+    const faults = faultsOf(draft.lines.map((l) => l.line));
+    // Whatever time the draft left, but never so long that the draft itself is lost.
+    const signal = AbortSignal.any([job.signal, AbortSignal.timeout(60_000)]);
+    return await write("script", scriptPrompt(request, found, findings, { ...draft, faults }), { ...job, signal });
+  } catch (e) {
+    job.signal.throwIfAborted();
+    console.error("the draft stays as first written", e);
+    return draft;
+  }
+}
+
 async function script(request: Of<"script">, job: Job): Promise<AiResult<"script">> {
   const { pages, findings } = await research(request, job);
   const known = new Map<string, Found>();
@@ -171,7 +188,7 @@ async function script(request: Of<"script">, job: Job): Promise<AiResult<"script
     if (!known.has(page.url) && link.safeParse(page).success) known.set(page.url, page);
   }
   const found = [...known.values()];
-  const made = await write("script", scriptPrompt(request, found, findings), job);
+  const made = await (request.lines.length ? write("script", scriptPrompt(request, found, findings), job) : firstDraft(request, found, findings, job));
   return {
     reply: made.reply.trim(),
     lines: made.lines.slice(0, 20).map(({ line, sources }) => ({
@@ -189,11 +206,28 @@ async function plan(request: Of<"plan">, job: Job): Promise<AiResult<"plan">> {
     ...made,
     look: { ...made.look, ...tidyColours(made.look), motif: made.look.motif.trim().slice(0, 400) },
     music: { ...made.music, prompt: made.music.prompt.trim().slice(0, 600) },
-    shots: made.shots.map((s) => {
+    shots: made.shots.map((shot) => {
+      const s = fitRecipe(shot, request.recipe);
       const prompt = canDraw() ? s.picture.trim().slice(0, 1000) : "";
       return { ...s, picture: prompt ? { prompt, sig: sign(secret(), `picture:${prompt}`) } : null };
     }),
   };
+}
+
+async function heroes(request: Of<"heroes">, job: Job): Promise<AiResult<"heroes">> {
+  const made = await write("heroes", buildPrompt(request), job);
+  // They are drawn from these values, so only ones that can be drawn go on.
+  const real = made.heroes.flatMap((h) => heroShape.safeParse({ ...h, skin: Math.min(4, Math.max(0, Math.round(h.skin))), note: h.note.slice(0, 120) }).data ?? []);
+  if (!real.length) throw new Error("no usable characters came back");
+  return { heroes: real.slice(0, 3) };
+}
+
+/** One score, and an end to retakes: past a few, good enough is good enough. */
+async function coach(request: Of<"coach">, job: Job): Promise<AiResult<"coach">> {
+  const made = await write("coach", buildPrompt(request), job, request.frames);
+  const score = Math.min(10, Math.max(1, Math.round(made.score)));
+  const keep = score >= 7 || (request.take >= MAX_TAKES && score > 3);
+  return { ...made, score, verdict: keep ? "keep" : "again" };
 }
 
 /** Put `edits` into the scene. Null when one of them does not fit, so nothing half-changed is ever kept. */
@@ -381,7 +415,10 @@ export function answer(request: AiRequest, job: Job): Promise<AiResult<AiRequest
       return scene(request, job);
     case "music":
       return music(request, signal);
+    case "heroes":
+      return heroes(request, job);
     case "coach":
+      return coach(request, job);
     case "review":
       return write(request.task, buildPrompt(request), job, request.frames);
     case "picture":

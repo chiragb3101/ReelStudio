@@ -12,6 +12,12 @@ ReelStudio helps a person make a reel in minutes, with them in it: questions and
 - `Word` times are seconds in the source clip, not in the reel.
 - Throw `UserError` for anything the person can act on; its message is shown as is.
 - Nothing is planned or made before the script is approved; a line changed afterwards needs approving again (`planned` on `Shot`). Never replace what the person filmed, said or added.
+- After approval the person chooses once per reel (`src/ui/setup.tsx`, kept in `Project.setup`): layout, animation style, character, sound. What they chose beats what the plan says (`fitRecipe` in `src/core/setup.ts`). "Choose for me" must always be there.
+- Opening, middle and ending are skills in `src/server/craft.ts`. A first draft is two calls: a draft, then an editor who gets `faultsOf`. If the second fails, the draft stands.
+- Coaching ends: past `MAX_TAKES` a usable take is kept, and one take is never scored twice (`Shot.coached`).
+- `src/core/framing.ts` repeats how `src/core/draw.ts` crops a take for each layout. Change them together.
+- A phone's takes go device to device (`src/core/pair.ts`); the server only holds the offer and one answer. The code stays in the address after `#`.
+- The profile (`src/core/profile.ts`) stays in the browser and goes only into writing requests.
 - A fact the AI added carries its source. Links come only from pages the server really found, never from the model's text.
 - A voice is copied only after the server heard the consent and that day's words. Only signed voice ids are ever used.
 - Never show canned text as AI output.
