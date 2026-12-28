@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { faultsOf } from "./craft";
+import { OPENINGS } from "./openings";
 
 describe("faultsOf", () => {
   it("leaves a clean draft alone", () => {
@@ -13,8 +14,18 @@ describe("faultsOf", () => {
     expect(faults).toContain('Line 2 uses "it\'s not this');
     expect(faults).toContain("Lines 3 to 5 are three fragments");
   });
+  it("does not let an opening be somebody else's", () => {
+    const real = OPENINGS.find((o) => o.way === "likeness")?.line ?? "";
+    expect(faultsOf([real, "It really is that small."]).join("\n")).toContain("somebody else's");
+    expect(faultsOf(["If your street kept one jar, nobody would fear a flood.", "It is that small."])).toEqual([]);
+  });
+  it("hears lines that all sound the same", () => {
+    const same = faultsOf(["We make the plan on Monday morning.", "We take the list to the kitchen.", "We cross three things off the page.", "We hang the page on the fridge.", "We look at it again on Friday."]).join("\n");
+    expect(same).toContain("Every line has");
+    expect(same).toContain('begin with "we"');
+  });
   it("finds a script that is too long, and dashes", () => {
-    const faults = faultsOf(["A short start.", ...Array.from({ length: 9 }, () => Array.from({ length: 15 }, () => "word").join(" ")), "One — two."]).join("\n");
+    const faults = faultsOf(["A short start.", ...Array.from({ length: 11 }, () => Array.from({ length: 15 }, () => "word").join(" ")), "One — two."]).join("\n");
     expect(faults).toMatch(/words in total is too long/);
     expect(faults).toContain("has a dash");
   });

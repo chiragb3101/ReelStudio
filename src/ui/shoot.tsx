@@ -14,17 +14,17 @@ import {
   Button,
   Dialog,
   Icon,
-  IconButton,
   Notice,
   PasteHint,
   Poster,
-  Row,
   StepHead,
+  Tools,
   useErrorText,
   usePastedFiles,
   type IconName,
 } from "./kit";
 import { Camera } from "./camera";
+import { DirectChat } from "./chat";
 import { useRewards } from "./rewards";
 import { CoachSheet } from "./review-sheet";
 import { PairSheet } from "./pair-sheet";
@@ -231,7 +231,8 @@ export function ShootStep() {
   const [coached, setCoached] = useState(false);
   const [drag, setDrag] = useState(false);
   const [jobs, setJobs] = useState<Record<string, string>>({});
-  const [sheet, setSheet] = useState<"more" | "onetake" | "phone" | null>(null);
+  const [sheet, setSheet] = useState<"onetake" | "phone" | null>(null);
+  const [pointer] = useState(() => matchMedia("(pointer: fine) and (min-width: 1024px)").matches);
   const queue = useRef(Promise.resolve());
   const input = useRef<HTMLInputElement>(null);
   const target = useRef("");
@@ -319,7 +320,7 @@ export function ShootStep() {
     if (files.some((f) => f.type.startsWith("image/"))) {
       return void refuse(
         active.role === "asset"
-          ? "This shot already has something to show. To swap it, open More options."
+          ? "This shot already has something to show. To swap it, tap Change picture."
           : "Pictures go in a shot that shows something of yours. This one takes a video.",
       );
     }
@@ -327,7 +328,7 @@ export function ShootStep() {
   }
   // What is already there is only replaced from the menu, never by a stray paste.
   usePastedFiles(
-    (files) => (active?.clipId ? refuse("This shot already has a video. To swap it, open More options.") : take(files)),
+    (files) => (active?.clipId ? refuse("This shot already has a video. To swap it, tap Upload another.") : take(files)),
     !!active && !maker.making,
   );
   if (!active) return null;
@@ -344,11 +345,25 @@ export function ShootStep() {
   const toRead = list.some((s) => s.role && s.voice?.by !== "me" && needsVoice(s, voiceOf(project)));
   const canVoice = ai || copiesVoices;
   const all = full === list.length;
-  /** Picks a thing to do from the sheet, which gets out of the way first. */
-  const then = (act: () => void) => () => {
-    setSheet(null);
-    act();
-  };
+  const retakes = !!(filled || preview) && !card && (!active.role || active.role === "camera");
+  function filmInstead() {
+    updateShot(active.id, (s) => ({
+      role: "camera",
+      // Footage they put here themselves is a take, and stays.
+      ...(ownTakes({ shots: [{ ...s, voice: null }], brief: project.brief }).length ? {} : { clipId: null, captions: null }),
+      picture: null,
+      framing: "fill",
+      voiceOver: false,
+      // Big lettering of the line is for a full screen, not for over a face.
+      graphic: s.graphic?.kind === "words" ? null : (s.graphic ?? null),
+    }));
+  }
+  function drop() {
+    if (active.line.trim() && !window.confirm("Delete this line from your script?")) return;
+    const next = nextEmpty(active.id);
+    update({ shots: peek().shots.filter((s) => s.id !== active.id) });
+    if (next && next.id !== active.id) select(next.id);
+  }
   return (
     <div
       className="page"
@@ -406,16 +421,6 @@ export function ShootStep() {
               </span>
             </button>
           </>
-        )}
-        {!busy && (
-          <IconButton
-            label="More options"
-            variant={preview ? "secondary" : "quiet"}
-            className="absolute! top-3 right-3 z-10"
-            onClick={() => setSheet("more")}
-          >
-            <Icon name="more" size={22} />
-          </IconButton>
         )}
         {busy ? (
           <p className="m-auto flex items-center gap-3">
@@ -489,13 +494,54 @@ export function ShootStep() {
           })}
         </ol>
       )}
-      {list.some((s) => s.line.trim() && (!s.role || s.role === "camera")) && !all && (
-        // On a phone the camera is already in the hand.
-        <Button variant="quiet" className="mt-3 -ml-5 hidden self-start lg:pointer-fine:inline-flex" onClick={() => setSheet("phone")}>
-          <Icon name="camera" />
-          Film with your phone
-        </Button>
+      {!busy && (
+        <Tools
+          label={`Shot ${n}`}
+          className="mt-4"
+          tools={[
+            active.role === "asset" && !wantsAsset && { icon: "picture", label: "Change picture", act: () => assetInput.current?.click() },
+            !!active.role && !!active.line.trim() && !unsaid && !!(preview || scene) && { icon: "mic", label: active.voice ? "Say it again" : "Say it over", act: () => setSaying(true) },
+            !!active.role && active.role !== "camera" && { icon: "camera", label: "Film it instead", act: filmInstead },
+            !!active.role && active.role !== "graphic" && !active.clipId && !active.picture && !!active.line.trim() && {
+              icon: "spark", label: "Animate it instead", act: () => updateShot(active.id, (s) => ({ role: "graphic", graphic: s.graphic ?? plainWords(s.line) })),
+            },
+            retakes && { icon: "camera", label: scene ? "Film this shot" : "Retake", act: () => setCamera(true) },
+            retakes && { icon: "upload", label: scene ? "Upload a clip" : "Upload another", act: () => pick(active) },
+            ai && !!preview && filled && !!active.line.trim() && (!active.role || active.role === "camera") && { icon: "person", label: "How was it?", act: () => setCoached(true) },
+            card && { icon: "camera", label: "Film it instead", act: () => updateShot(active.id, { card: false }) },
+            !filled && !active.role && !!active.line.trim() && {
+              icon: "text",
+              label: "Text card",
+              act: () => {
+                updateShot(active.id, { card: true });
+                applaud();
+              },
+            },
+            preview && active.role !== "asset"
+              ? {
+                  icon: "trash",
+                  label: "Remove clip",
+                  danger: true,
+                  act: () => {
+                    if (window.confirm("Remove this clip?")) removeClip(active.id);
+                  },
+                }
+              : list.length > 1 && { icon: "trash", label: "Delete shot", danger: true, act: drop },
+          ]}
+        />
       )}
+      <Tools
+        label="All shots"
+        className="mt-1.5"
+        tools={[
+          ai && !all && list.some((s) => s.role) && { icon: "spark", label: "Fill the empty shots", act: () => setPicking("fill") },
+          canVoice && toRead && { icon: "play", label: "Read it for me", act: () => setPicking("read") },
+          list.some((s) => s.line.trim()) && { icon: "film", label: "One long take", act: () => setSheet("onetake") },
+          // On a phone the camera is already in the hand.
+          pointer && !all && list.some((s) => s.line.trim() && (!s.role || s.role === "camera")) && { icon: "phone", label: "Film with your phone", act: () => setSheet("phone") },
+          !all && timeline.frames > 0 && { icon: "arrow", label: "Cut it as it is", act: () => moveOn("cut") },
+        ]}
+      />
       <div aria-live="polite">
         {list.map((s, i) =>
           jobs[s.id] && jobs[s.id] !== "busy" ? (
@@ -508,11 +554,7 @@ export function ShootStep() {
         {makeError && <Notice tone="error">{makeError}</Notice>}
       </div>
       <ActionBar>
-        {ai && preview && filled && active.line.trim() && (!active.role || active.role === "camera") && !busy && (
-          <Button size="lg" onClick={() => setCoached(true)}>
-            How was it?
-          </Button>
-        )}
+        <DirectChat step="shoot" shotId={active.id} disabled={busy} />
         {scene && !active.role && !busy && (
           <Button size="lg" onClick={() => setCamera(true)}>
             <span aria-hidden="true" className="size-3 rounded-full bg-rec" />
@@ -558,102 +600,6 @@ export function ShootStep() {
           </>
         )}
       </ActionBar>
-      <Dialog open={sheet === "more"} title={`Shot ${n}`} onClose={() => setSheet(null)}>
-        {active.role === "asset" && !wantsAsset && (
-          <Row icon="picture" label="Change what it shows" onClick={then(() => assetInput.current?.click())} />
-        )}
-        {active.role && active.line.trim() && !unsaid && (preview || scene) && (
-          <Row icon="mic" label={active.voice ? "Say it again" : "Say it over the video"} onClick={then(() => setSaying(true))} />
-        )}
-        {active.role && active.role !== "camera" && (
-          <Row
-            icon="camera"
-            label="Film it instead"
-            onClick={then(() => {
-              updateShot(active.id, (s) => ({
-                role: "camera",
-                // Footage they put here themselves is a take, and stays.
-                ...(ownTakes({ shots: [{ ...s, voice: null }], brief: project.brief }).length ? {} : { clipId: null, captions: null }),
-                picture: null,
-                framing: "fill",
-                voiceOver: false,
-                // Big lettering of the line is for a full screen, not for over a face.
-                graphic: s.graphic?.kind === "words" ? null : (s.graphic ?? null),
-              }));
-            })}
-          />
-        )}
-        {active.role && active.role !== "graphic" && !active.clipId && !active.picture && active.line.trim() && (
-          <Row
-            icon="spark"
-            label="Use a motion graphic instead"
-            onClick={then(() => updateShot(active.id, (s) => ({ role: "graphic", graphic: s.graphic ?? plainWords(s.line) })))}
-          />
-        )}
-        {(filled || preview) && !card && (!active.role || active.role === "camera") && (
-          <>
-            <Row icon="camera" label={scene ? "Film this shot" : "Retake"} onClick={then(() => setCamera(true))} />
-            <Row icon="upload" label={scene ? "Upload a clip instead" : "Upload another"} onClick={then(() => pick(active))} />
-          </>
-        )}
-        {card && (
-          <Row
-            icon="camera"
-            label="Film this instead"
-            onClick={then(() => updateShot(active.id, { card: false }))}
-          />
-        )}
-        {!filled && !active.role && active.line.trim() && (
-          <Row
-            icon="text"
-            label="Use a text card"
-            onClick={then(() => {
-              updateShot(active.id, { card: true });
-              applaud();
-            })}
-          />
-        )}
-        {list.some((s) => s.line.trim()) && (
-          <Row icon="film" label="I filmed it all in one take" onClick={() => setSheet("onetake")} />
-        )}
-        {canVoice && toRead && (
-          <Row icon="play" label="Read the unsaid lines for me" onClick={then(() => setPicking("read"))} />
-        )}
-        {ai && !all && list.some((s) => s.role) && (
-          <Row icon="spark" label="Fill the empty shots for me" onClick={then(() => setPicking("fill"))} />
-        )}
-        {!all && timeline.frames > 0 && (
-          <Row
-            icon="arrow"
-            label={list.some((s) => s.role) ? "Cut it as it is" : "Cut it without the empty shots"}
-            onClick={then(() => moveOn("cut"))}
-          />
-        )}
-        {preview && active.role !== "asset" ? (
-          <Row
-            icon="trash"
-            label="Remove clip"
-            danger
-            onClick={then(() => {
-              if (window.confirm("Remove this clip?")) removeClip(active.id);
-            })}
-          />
-        ) : (
-          list.length > 1 && (
-            <Row
-              icon="trash"
-              label="Delete shot"
-              danger
-              onClick={then(() => {
-                if (active.line.trim() && !window.confirm("Delete this line from your script?")) return;
-                const next = nextEmpty(active.id);
-                update({ shots: peek().shots.filter((s) => s.id !== active.id) });
-                if (next && next.id !== active.id) select(next.id);
-              })}
-            />
-          )
-        )}
-      </Dialog>
       {sheet === "phone" && <PairSheet add={(s, file) => add(s, file, `Take ${list.findIndex((x) => x.id === s.id) + 1}`, true)} close={() => setSheet(null)} />}
       {sheet === "onetake" && <OneTake close={() => setSheet(null)} />}
       {replay && preview && (

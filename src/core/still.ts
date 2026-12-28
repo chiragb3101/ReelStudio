@@ -3,6 +3,7 @@ import { openCutter } from "./cutout";
 import { drawFrame } from "./draw";
 import { grabFrame, openPicture } from "./media";
 import { loadFonts } from "./paint";
+import { isSticker } from "./setup";
 import type { Segment } from "./timeline";
 import { FPS, FRAME_W, type Clip, type Project } from "./types";
 
@@ -25,7 +26,7 @@ export async function drawStill(canvas: HTMLCanvasElement, segment: Segment, fra
   const ctx = canvas.getContext("2d");
   if (ctx) {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    drawFrame(ctx, segment, frame, cut && take && cutter ? cutter.cut(take) : take, project.style, { image, cut });
+    drawFrame(ctx, segment, frame, cut && take && cutter ? cutter.cut(take, isSticker(project)) : take, project.style, { image, cut });
   }
   image?.close();
 }
@@ -57,7 +58,7 @@ export async function contactSheets(segments: readonly Segment[], project: Proje
       ctx.fillText(`SHOT ${segment.index + 1}`, x + 6, y + 20);
       for (const [k, along] of [0.04, 0.5, 0.92].entries()) {
         signal.throwIfAborted();
-        await drawStill(cell, segment, Math.min(segment.frames - 1, Math.floor(segment.frames * along)), project, clips);
+        await drawStill(cell, segment, Math.min(segment.frames - 1 - (segment.leaves === "whip" ? 8 : 0), Math.max(segment.index > 0 && segment.shot.transition === "whip" ? 8 : 0, Math.floor(segment.frames * along))), project, clips);
         ctx.drawImage(cell, x + k * CELL_W, y + 26, CELL_W - 3, CELL_H);
       }
     }

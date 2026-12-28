@@ -3,13 +3,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { askAi } from "@/core/ai";
 import type { AiAsk } from "@/core/ai-contract";
-import { rehearse, settingFor } from "@/core/art";
+import { pagesOf, picturesFor, rehearse, settingFor } from "@/core/art";
 import { spread, tokenize } from "@/core/captions";
 import { drawFrame } from "@/core/draw";
+import { openingOf } from "@/core/hooks";
 import { DEFAULT_LOOK } from "@/core/look";
 import { importTrack, UserError } from "@/core/media";
+import { asArt, gather, sheetOf, shownIn, type Found } from "@/core/photos";
 import { speakingSeconds } from "@/core/project";
-import { DEFAULT_SETUP, isLight } from "@/core/setup";
+import { isLight, styleOf } from "@/core/setup";
 import { buildTimeline, fits, placeOf, type Segment } from "@/core/timeline";
 import { FPS, type Art, type Clip, type Project, type Shot } from "@/core/types";
 import { useStudio, type Studio } from "./studio";
@@ -57,11 +59,13 @@ function standIn(): HTMLCanvasElement {
 }
 
 /** Frames of a scene the way they will be seen, for the model to check its own work. Null if it cannot be drawn. */
-async function look(art: Art, shot: Shot, project: Project, clips: ReadonlyMap<string, Clip>, signal: AbortSignal): Promise<{ frames: string[]; faults: string[] } | { error: string }> {
+async function look(art: Art, shot: Shot, project: Project, clips: ReadonlyMap<string, Clip>, found: readonly Found[], signal: AbortSignal): Promise<{ frames: string[]; faults: string[] } | { error: string }> {
   const segment = segmentOf(shot, project, clips, art);
   const layout = segment.layout ?? "scene";
-  const picture = shot.picture ? clips.get(shot.picture) : undefined;
-  const act = rehearse(art.code, settingFor(segment, project, clips, layout, art.speaks), picture ? [picture] : []);
+  const pictures = new Map([...picturesFor({ picture: shot.picture }, clips), ...found.map((p) => [p.name, p.clip] as const)]);
+  // Still, without the smear of a whip at its ends, which would look like a mistake.
+  const setting = settingFor(segment, project, clips, layout, art.speaks).then((s) => ({ ...s, enter: false, leave: false }));
+  const act = rehearse(art.code, setting, pictures);
   const canvas = document.createElement("canvas");
   canvas.width = 360;
   canvas.height = 640;
@@ -104,21 +108,30 @@ async function look(art: Art, shot: Shot, project: Project, clips: ReadonlyMap<s
 const about = (s: Shot | undefined) => (s ? (s.visual?.trim() ? s.visual : `the person says: ${s.line}`).slice(0, 600) : "");
 
 /** Has one scene written, tried out, repaired and looked over. */
-async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, Clip>, ask: string, signal: AbortSignal): Promise<Art> {
+async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, Clip>, ask: string, signal: AbortSignal): Promise<{ art: Art; photos: Clip[] }> {
   const at = project.shots.findIndex((s) => s.id === shot.id);
   const blank: Art = { code: "", sounds: [], speaks: false, line: shot.line, layout: placeOf(shot) ?? "scene" };
   const segment = segmentOf(shot, project, clips, blank);
   const from = segment.sound?.start ?? 0;
   const { bg, alt, ink, pop, motif } = project.look ?? DEFAULT_LOOK;
   const picture = shot.picture ? clips.get(shot.picture) : undefined;
+  const light = isLight(project.setup, segment.layout);
+  const opening = at === 0 ? openingOf(shot) : null;
+  // A change keeps the photographs the scene is built on.
+  const had = ask ? (shot.art?.photos ?? []).flatMap((p) => {
+    const clip = clips.get(p.clipId);
+    return clip ? [{ ...p, cut: clip.blob.type !== "image/jpeg", clip }] : [];
+  }) : [];
+  const found = had.length || light ? had : await gather(shot.photos ?? [], project.id, signal);
+  const sheet = await sheetOf(found);
   const base: SceneAsk = {
     task: "scene",
     line: shot.line.trim(),
     lang: project.language,
     visual: (shot.visual ?? "").slice(0, 1200),
     layout: segment.layout ?? "scene",
-    light: isLight(project.setup, segment.layout),
-    motion: (project.setup ?? DEFAULT_SETUP).motion,
+    light,
+    motion: styleOf(project),
     look: { bg, alt, ink, pop, motif, accent: project.style.accent, lettering: project.style.lettering ?? "condensed" },
     seconds: segment.frames / FPS,
     words: segment.words.slice(0, 120).map((w) => ({ text: w.text.slice(0, 60), start: Math.max(0, w.start - from), end: Math.max(0, w.end - from) })),
@@ -126,7 +139,11 @@ async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, 
     after: about(project.shots[at + 1]),
     picture: picture ? (project.brief?.assets.find((a) => a.id === shot.asset)?.name ?? "a picture").slice(0, 300) : "",
     pictureSize: picture ? `${picture.width} by ${picture.height}` : "",
+    photos: found.map(({ name, what, cut, person = false }) => ({ name, what, cut, person })),
+    sources: pagesOf(shot).slice(0, 6),
+    ...(sheet ? { sheet } : {}),
     first: at === 0,
+    ...(opening ? { seen: opening.seen } : {}),
     last: at === project.shots.length - 1,
     now: ask ? (shot.art?.code ?? "") : "",
     ask,
@@ -136,27 +153,28 @@ async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, 
   const write = async (request: SceneAsk): Promise<Art> => ({ ...blank, ...(await askAi(request, signal)) });
 
   let art = await write(base);
-  let seen = await look(art, shot, project, clips, signal);
+  let seen = await look(art, shot, project, clips, found, signal);
   for (let tries = 0; "error" in seen; tries++) {
     if (tries === 2) throw new UserError("One animation didn’t come out right. Try again, or ask for something simpler.");
     art = await write({ ...base, ask: "", now: art.code, error: seen.error.slice(0, 600) });
-    seen = await look(art, shot, project, clips, signal);
+    seen = await look(art, shot, project, clips, found, signal);
   }
-  try {
-    // One look at its own work catches what cannot be seen in code. A second only while lettering still collides.
-    for (let looks = 0; looks < 2 && (looks === 0 || seen.faults.length); looks++) {
+  // One look at its own work catches what cannot be seen in code. A second only while lettering still collides.
+  for (let looks = 0; looks < 2 && (looks === 0 || seen.faults.length); looks++) {
+    try {
       const better = await write({ ...base, ask: "", now: art.code, frames: seen.frames, error: seen.faults.join("; ").slice(0, 600) });
       if (better.code === art.code) break;
-      const now = await look(better, shot, project, clips, signal);
+      const now = await look(better, shot, project, clips, found, signal);
       if ("error" in now || now.faults.length > seen.faults.length) break;
       art = better;
       seen = now;
+    } catch (e) {
+      signal.throwIfAborted();
+      console.warn("scene kept as it was:", e);
     }
-  } catch (e) {
-    signal.throwIfAborted();
-    console.warn("scene kept as first written:", e);
   }
-  return art;
+  const shown = shownIn(art.code, found);
+  return { art: { ...art, ...asArt(shown) }, photos: shown.map((p) => p.clip) };
 }
 
 export interface Workshop {
@@ -182,7 +200,7 @@ export function useWorkshop(): Workshop {
 }
 
 /** What a scene was asked for. When it changes while the scene is made, the result comes too late. */
-const order = (s: Shot, p: Project) => JSON.stringify([s.line, s.visual, placeOf(s), s.picture, p.look, p.style.accent, p.style.lettering, p.setup?.motion, isLight(p.setup, placeOf(s))]);
+const order = (s: Shot, p: Project) => JSON.stringify([s.line, s.visual, placeOf(s), s.picture, p.look, p.style.accent, p.style.lettering, styleOf(p), s.photos, isLight(p.setup, placeOf(s))]);
 
 /**
  * Makes the animations of the open reel, in the background, from the moment its shots are planned.
@@ -214,7 +232,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
   }, [session]);
 
   const start = useCallback(async (shotId: string, ask: string): Promise<void> => {
-    const { peek, clips, updateShot, isOpen } = latest.current;
+    const { peek, clips, addArt, isOpen } = latest.current;
     const reel = peek();
     const shot = reel.shots.find((s) => s.id === shotId);
     if (!shot) return;
@@ -224,10 +242,10 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     const show = () => setRunning(new Set(jobs.current.keys()));
     show();
     try {
-      const art = await compose(shot, reel, clips, ask, job.stop.signal);
+      const { art, photos } = await compose(shot, reel, clips, ask, job.stop.signal);
       job.stop.signal.throwIfAborted();
       if (isOpen(reel.id)) {
-        updateShot(shotId, (now) => (order(now, peek()) === job.order ? { art } : {}));
+        await addArt(reel.id, shotId, art, photos, (now, p) => order(now, p) === job.order);
         update();
       }
       setDone((n) => n + 1);

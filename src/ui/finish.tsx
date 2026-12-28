@@ -6,12 +6,13 @@ import { drawCover, type Picture } from "@/core/draw";
 import { exportReel, type ExportResult } from "@/core/export";
 import { grabFrame, openPicture } from "@/core/media";
 import { loadFonts } from "@/core/paint";
-import { coverTitle, postText, projectTitle } from "@/core/project";
+import { coverTitle, photoCredits, postText, projectTitle, wholePost } from "@/core/project";
 import { segmentAt, type Segment } from "@/core/timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, type CoverLayout, type Project } from "@/core/types";
 import { useStudio } from "@/state/studio";
 import { useWorkshop } from "@/state/workshop";
 import { ActionBar, Button, Dialog, Icon, Notice, Row, Segmented, Slider, StepHead, timecode, useErrorText } from "./kit";
+import { DirectChat } from "./chat";
 import { InstagramSheet, useInstagram } from "./instagram-sheet";
 import { useRewards } from "./rewards";
 import { Ring } from "./ring";
@@ -295,6 +296,8 @@ function PostEditor() {
   const field = useRef<HTMLTextAreaElement>(null);
   const errorText = useErrorText();
   const text = postText(project);
+  const credits = photoCredits(project);
+  const long = wholePost(project).length;
   const script = project.shots.map((s) => s.line.trim().slice(0, 600)).filter(Boolean).slice(0, 20);
 
   const write = async () => {
@@ -315,7 +318,7 @@ function PostEditor() {
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(wholePost(project));
       setNote({ tone: "info", text: "Copied." });
     } catch {
       field.current?.select();
@@ -337,8 +340,9 @@ function PostEditor() {
           className="field mt-3 resize-none"
         />
       </label>
+      {credits && <p className="mt-2 text-sm wrap-anywhere text-soft">Added under your text, because their licence asks for it: {credits}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button variant="primary" disabled={!text.trim()} onClick={() => void copy()}>
+        <Button variant="primary" disabled={!long} onClick={() => void copy()}>
           <Icon name="copy" />
           Copy text
         </Button>
@@ -358,8 +362,8 @@ function PostEditor() {
             Undo
           </Button>
         )}
-        {text.length > 2200 && (
-          <span className="ml-auto text-sm text-rec tabular-nums">{text.length} / 2200</span>
+        {long > 2200 && (
+          <span className="ml-auto text-sm text-rec tabular-nums">{long} / 2200</span>
         )}
       </div>
       {note && <Notice tone={note.tone}>{note.text}</Notice>}
@@ -454,6 +458,11 @@ export function FinishStep() {
                       ? "One step left."
                       : "Ready when you are."}
                 </p>
+                {left > 0 && (
+                  <Button className="text-sm" disabled={tooLong || importing} onClick={() => void start()}>
+                    Make it now without the rest
+                  </Button>
+                )}
               </>
             )}
           </div>
@@ -473,28 +482,25 @@ export function FinishStep() {
         )}
       </div>
       {result ? (
-        <Button variant="quiet" className="mt-4 self-center" onClick={() => void startProject()}>
-          <Icon name="plus" />
-          Make another reel
-        </Button>
+        <ActionBar>
+          <DirectChat step="finish" />
+          <Button size="lg" onClick={() => void startProject()}>
+            <Icon name="plus" />
+            Make another reel
+          </Button>
+        </ActionBar>
       ) : (
         <ActionBar>
+          <DirectChat step="finish" disabled={job.state === "working"} />
           {job.state === "working" ? (
             <Button size="lg" onClick={cancel}>
               Cancel
             </Button>
           ) : (
-            <>
-              {left > 0 && (
-                <Button size="lg" disabled={tooLong || importing} onClick={() => void start()}>
-                  Don’t wait
-                </Button>
-              )}
-              <Button variant="primary" size="lg" disabled={tooLong || importing || left > 0} onClick={() => void start()}>
-                {left > 0 && <span className="spinner" />}
-                {left > 0 ? `Animating, ${left} left` : "Make the video"}
-              </Button>
-            </>
+            <Button variant="primary" size="lg" disabled={tooLong || importing || left > 0} onClick={() => void start()}>
+              {left > 0 && <span className="spinner" />}
+              {left > 0 ? `Animating, ${left} left` : "Make the video"}
+            </Button>
           )}
         </ActionBar>
       )}

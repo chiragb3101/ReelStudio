@@ -119,7 +119,63 @@ function drawPicture(ctx: Ctx, pic: Picture, framing: "fill" | "fit", focus: num
   ctx.drawImage(pic.image, box.x, box.y, box.w, box.h);
 }
 
+const middleOf = (style: Style, height: number, grown: number, seam: Layout | "scene" | null) =>
+  seam === "below" ? FRAME_H / 2 + grown : seam === "above" ? FRAME_H / 2 - grown : Math.min(FRAME_H - 240 - height / 2, Math.max(200 + height / 2, style.captionY * FRAME_H));
+
+/** Captions the way a magazine would set them: quiet words on strips of paper, the one that matters in italics under a marker. */
+function drawMixed(ctx: Ctx, page: CaptionPage, time: number, style: Style, stressed: ReadonlySet<string>, seam: Layout | "scene" | null) {
+  let size = 78 * style.captionScale;
+  const faceOf = (loud: boolean) => (loud ? `800 ${size * 1.12}px "Playfair Italic", "Rozha One", serif` : `700 ${size}px "DM Sans", Khand, "Noto Sans", sans-serif`);
+  const measured = () =>
+    page.words.map(({ text, start }) => {
+      const loud = stressed.has(normal(text));
+      ctx.font = faceOf(loud);
+      return { text, start, loud, width: ctx.measureText(text).width + (loud ? size * 0.2 : 0) };
+    });
+  let words = measured();
+  const widest = Math.max(...words.map((w) => w.width));
+  if (widest > 860) {
+    size *= 860 / widest;
+    words = measured();
+  }
+  const gap = size * 0.24;
+  const rows: (typeof words)[] = [[]];
+  let used = 0;
+  for (const w of words) {
+    if (used > 0 && used + gap + w.width > 860) {
+      rows.push([]);
+      used = 0;
+    }
+    used += (used > 0 ? gap : 0) + w.width;
+    rows[rows.length - 1].push(w);
+  }
+  const lineHeight = size * 1.42;
+  const height = rows.length * lineHeight;
+  const top = middleOf(style, height, (height - lineHeight) / 2, seam) - height / 2;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  rows.forEach((row, r) => {
+    const wide = row.reduce((n, w) => n + w.width, 0) + gap * (row.length - 1);
+    let x = (FRAME_W - wide) / 2;
+    const y = top + r * lineHeight;
+    ctx.fillStyle = "#FBF8F1";
+    pill(ctx, x - size * 0.3, y, wide + size * 0.6, lineHeight + 1, size * 0.08);
+    for (const w of row) {
+      const said = time >= w.start - 0.05;
+      if (w.loud && said) {
+        ctx.fillStyle = style.accent;
+        ctx.fillRect(x, y + size * 0.13, w.width, size * 1.16);
+      }
+      ctx.font = faceOf(w.loud);
+      ctx.fillStyle = said ? INK : "rgba(18,23,25,0.32)";
+      ctx.fillText(w.text, x + (w.loud ? size * 0.1 : 0), y + size * 1.03);
+      x += w.width + gap;
+    }
+  });
+}
+
 function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style, stressed: ReadonlySet<string>, bright: boolean, seam: Layout | "scene" | null) {
+  if (style.look === "mixed") return drawMixed(ctx, page, time, style, stressed, seam);
   const texts = page.words.map((w) => w.text.toLocaleUpperCase());
   let size = 104 * style.captionScale;
   ctx.font = display(size);
@@ -154,8 +210,7 @@ function drawCaptions(ctx: Ctx, page: CaptionPage, time: number, style: Style, s
   const height = rows.length * lineHeight;
   // On the seam between person and scene a second line goes towards the scene, never over the face.
   const grown = (height - lineHeight) / 2;
-  const middle =
-    seam === "below" ? FRAME_H / 2 + grown : seam === "above" ? FRAME_H / 2 - grown : Math.min(FRAME_H - 240 - height / 2, Math.max(200 + height / 2, style.captionY * FRAME_H));
+  const middle = middleOf(style, height, grown, seam);
   const widths = rows.map((r) => r.reduce((n, w) => n + w.width, 0) + gap * (r.length - 1));
 
   if (style.look === "block") {
@@ -209,6 +264,8 @@ function drawCard(ctx: Ctx, line: string, accent: string) {
 
 interface Prepared {
   pages: CaptionPage[];
+  /** When the word that carries the line is said, in seconds from the start of the shot. */
+  hit: number | null;
   stressed: Set<string>;
   /** The big lettering already shows every word, so captions would only repeat it. */
   spelledOut: boolean;
@@ -222,9 +279,13 @@ function prepare(segment: Segment): Prepared {
     const from = sound?.start ?? 0;
     const spell = (text: string) => tokenize(text).map(normal).join(" ");
     const { graphic } = shot;
+    const heard = wordsWithin(words, from, from + frames / FPS);
+    const stressed = new Set(shot.emphasis?.flatMap((e) => tokenize(e).map(normal)));
+    const loud = heard.find((w) => stressed.has(normal(w.text)));
     found = {
-      pages: paginate(wordsWithin(words, from, from + frames / FPS)),
-      stressed: new Set(shot.emphasis?.flatMap((e) => tokenize(e).map(normal))),
+      pages: paginate(heard),
+      hit: loud ? loud.start - from : null,
+      stressed,
       spelledOut:
         kind === "scene" &&
         (graphic ? graphic.kind === "words" && spell(graphic.title) === spell(shot.line) : !shot.picture),
@@ -365,6 +426,46 @@ function drawTransition(ctx: Ctx, segment: Segment, t: number, accent: string) {
   }
 }
 
+/** Frames of a whip on either side of a cut, as in public/stage.js. */
+const WHIP = 7;
+
+/** A take on its own: it creeps in, and leans in for a moment on the word that carries the line. */
+function drawAlone(ctx: Ctx, segment: Segment, picture: Picture, frame: number, style: Style, hit: number | null) {
+  const { shot, index, frames } = segment;
+  const t = frame / FPS;
+  let zoom = 1;
+  if (style.punchIn && shot.framing === "fill") {
+    // Tightening every other shot hides the jump between takes from one position.
+    zoom = (index % 2 === 1 ? 1.1 : 1) + 0.03 * (frame / frames);
+    // Too near the cut, it would only look like a mistake.
+    if (hit !== null && hit > 0.5) zoom *= 1 + 0.11 * settle(t, hit - 0.06, 0.16) * (1 - settle(t, hit + 0.9, 0.3));
+  }
+  const left = frames - frame;
+  const whip =
+    segment.leaves === "whip" && left < WHIP ? -((1 - left / WHIP) ** 2.2) : index > 0 && shot.transition === "whip" && frame < WHIP ? (1 - frame / WHIP) ** 3 : 0;
+  const once = () => {
+    ctx.save();
+    // Around the face, so that it does not climb out of the frame.
+    ctx.translate(FRAME_W / 2, FRAME_H * 0.38);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-FRAME_W / 2, -FRAME_H * 0.38);
+    drawPicture(ctx, picture, shot.framing, shot.focus, 1);
+    ctx.restore();
+  };
+  if (!whip) return once();
+  // Smeared along the way it goes, with itself above and below so no edge shows.
+  for (let i = 0; i < 6; i++) {
+    const y = whip * FRAME_H * (1 - i * 0.07);
+    ctx.save();
+    ctx.globalAlpha = 1 / (i + 1);
+    ctx.translate(0, y);
+    once();
+    ctx.translate(0, y < 0 ? FRAME_H : -FRAME_H);
+    once();
+    ctx.restore();
+  }
+}
+
 /** Paint one reel frame. Preview and export both go through here, so they cannot differ. */
 export function drawFrame(
   ctx: Ctx,
@@ -382,7 +483,7 @@ export function drawFrame(
     drawTransition(ctx, segment, t, style.accent);
     return;
   }
-  const { pages, stressed, spelledOut } = prepare(segment);
+  const { pages, stressed, spelledOut, hit } = prepare(segment);
   const art = staged.image;
   const layout = art && segment.layout === "behind" && !staged.cut ? "corner" : segment.layout;
   ctx.fillStyle = "#101315";
@@ -401,9 +502,7 @@ export function drawFrame(
   } else if (kind === "scene") {
     drawScene(ctx, segment, t, picture, style, spelledOut);
   } else if (picture) {
-    // Tightening every other shot hides the jump between takes from one position.
-    const zoom = style.punchIn && shot.framing === "fill" && index % 2 === 1 ? 1.1 : 1;
-    drawPicture(ctx, picture, shot.framing, shot.focus, zoom);
+    drawAlone(ctx, segment, picture, frameInSegment, style, hit);
   }
   ctx.restore();
   if (kind === "clip" && shot.graphic && !art) drawOverlay(ctx, segment, shot.graphic, t, style);

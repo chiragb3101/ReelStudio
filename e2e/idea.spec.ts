@@ -30,6 +30,16 @@ const LINES = [
   { line: "People guess task times wrong by 40 percent.", sources: [SOURCE] },
   { line: "Try it on your next Monday.", sources: [] },
 ];
+const OUTLINE = {
+  angle: "A week you can see is a week you keep.", format: "story", reply: "I built it on the birthday you missed.",
+  beats: [
+    ["hook", "By Tuesday the week was already gone.", ""],
+    ["trigger", "They missed a birthday.", "What did your sister say?"],
+    ["outcome", "They built an app that shows the week.", ""],
+    ["result", "The week fits on one screen.", ""],
+    ["action", "Try it next Monday.", ""],
+  ].map(([part, what, missing]) => ({ part, what, missing })),
+};
 /** Tiny scenes in the shape a model writes them. The second is what comes back when asked for a change. */
 const SCENE = 'function draw(t) { ground("#1F3A5F"); c.fillStyle = "#FFD400"; c.beginPath(); c.arc(540, 800, 200 + 120 * Math.min(1, t), 0, 7); c.fill(); }';
 const CHANGED = SCENE.replace("#FFD400", "#E4572E");
@@ -65,7 +75,10 @@ interface Asked {
   script?: string[];
   lines?: { line: string }[];
   ask?: string;
-  now?: string;
+  now?: unknown;
+  hook?: { line: string } | null;
+  lang?: string;
+  outline?: unknown;
   faceless?: boolean;
   layout?: string;
   frames?: string[];
@@ -106,6 +119,10 @@ async function standIn(
         return answer({ code: body.now && !body.ask ? body.now : body.ask ? CHANGED : SCENE, sounds: [{ word: "week", kind: "pop" }], speaks: false });
       case "questions":
         return answer(QUESTIONS);
+      case "outline":
+        return answer(body.ask ? { ...OUTLINE, angle: "The birthday I missed.", reply: "It now turns on the birthday." } : OUTLINE);
+      case "direct":
+        return answer({ reply: "The colour is green now.", changes: [{ change: "accent", shot: 0, value: "green" }, { change: "line", shot: 1, value: "A line from the chat." }] });
       case "heroes":
         return answer({ heroes: HEROES });
       case "coach":
@@ -114,7 +131,7 @@ async function standIn(
         if (body.part === "ending") return answer({ openings: [{ line: "Send this to whoever plans in their head.", why: "Names one person" }] });
         return answer({
           openings: [
-            { line: "By Tuesday my week was already gone.", why: "Drops into the moment" },
+            { line: "By Tuesday my week was already gone.", why: "Drops into the moment", seen: "evidence", see: "A planner with Tuesday torn out" },
             { line: "You are 40 percent wrong about your day.", why: "Speaks to the viewer" },
           ],
         });
@@ -154,6 +171,13 @@ function gate(task: string) {
   };
 }
 
+/** From the last question to a script, leaving the hook to the app. */
+async function writeIt(page: Page) {
+  await page.getByRole("button", { name: "Make the outline" }).click();
+  await page.getByRole("button", { name: "Skip to the script" }).click();
+  await expect(page.getByRole("textbox", { name: "Line 1", exact: true })).toHaveValue(LINES[0].line);
+}
+
 /** From an idea to a draft, skipping whatever is not under test. */
 async function draft(page: Page) {
   await page.goto("/");
@@ -161,8 +185,7 @@ async function draft(page: Page) {
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
-  await page.getByRole("button", { name: "Write a draft" }).click();
-  await expect(page.getByRole("textbox", { name: "Line 1", exact: true })).toHaveValue(LINES[0].line);
+  await writeIt(page);
 }
 
 /** Approves the script, and leaves the look and the sound to the app. */
@@ -179,15 +202,30 @@ async function approve(page: Page) {
 
 /** Lets the app stand in for everything the person would film. */
 async function fillAll(page: Page) {
-  await page.getByRole("button", { name: "More options" }).click();
-  await page.getByRole("button", { name: "Fill the empty shots for me" }).click();
+  await page.getByRole("button", { name: "Fill the empty shots" }).click();
   await page.getByRole("dialog", { name: "Read it for me" }).getByRole("button", { name: "Sarah" }).click();
+}
+
+const isRail = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1360;
+
+/** Asks for something in the chat, and leaves it open. On a wide screen it is always open. */
+async function tell(page: Page, wish: string) {
+  const chat = isRail(page) ? page.getByRole("region", { name: "Chat" }) : page.getByRole("dialog", { name: "Ask for a change" });
+  if (!isRail(page) && !(await chat.count())) await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await chat.getByRole("textbox", { name: "Ask for a change" }).fill(wish);
+  await chat.getByRole("button", { name: "Send" }).click();
+  return chat;
+}
+
+async function closeChat(page: Page) {
+  if (!isRail(page)) await page.getByRole("dialog", { name: "Ask for a change" }).getByRole("button", { name: "Close dialog" }).click();
 }
 
 async function toCut(page: Page) {
   await page.getByRole("button", { name: "Cut it", exact: true }).click({ timeout: 60_000 });
   await page.getByRole("dialog", { name: "Filming done" }).getByRole("button", { name: "Cut it" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Cut it" })).toBeVisible();
+  await page.getByRole("button", { name: "Words", exact: true }).click();
 }
 
 async function choose(page: Page, name: string, path: string) {
@@ -240,30 +278,43 @@ test("an idea, a screenshot and a few takes become a finished reel", async ({ pa
   await expect(page.getByText("Saved on this device")).toBeAttached();
   await page.reload();
   await expect(page.getByText("Pasted screenshot.png")).toBeVisible();
-  await page.getByRole("button", { name: "Write a draft" }).click();
+  await page.getByRole("button", { name: "Make the outline" }).click();
 
-  // A draft made of their answers, that says where its facts come from.
-  const first = page.getByRole("textbox", { name: "Line 1", exact: true });
-  await expect(first).toHaveValue(LINES[0].line);
+  // First what happens in it, with their answers in it and room for what only they know.
+  await expect(page.getByRole("heading", { level: 1, name: "Your outline" })).toBeVisible();
   expect(asked[1]).toMatchObject({
-    task: "script",
+    task: "outline",
     answers: [{ answer: "Students" }, { answer: "I missed my sister's birthday" }],
     assets: [{ have: true }],
   });
+  await page.getByRole("textbox", { name: "What did your sister say?" }).fill("Nothing. That was worse.");
+  await page.getByRole("button", { name: "Pick a hook" }).click();
+
+  // Then a first line to pick, with its picture.
+  await expect(page.getByText("A planner with Tuesday torn out")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Write the script" })).toBeDisabled();
+  expect(asked[2]).toMatchObject({ task: "openings", outline: { beats: [{}, { answer: "Nothing. That was worse." }, {}, {}, {}] } });
+  await page.getByRole("button", { name: /^By Tuesday/ }).click();
+  await page.getByRole("button", { name: "Write the script" }).click();
+
+  // Then a script built on both, that says where its facts come from.
+  const first = page.getByRole("textbox", { name: "Line 1", exact: true });
+  await expect(first).toHaveValue(LINES[0].line);
+  expect(asked[3]).toMatchObject({ task: "script", hook: { line: "By Tuesday my week was already gone." }, outline: { format: "story" } });
   await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveAttribute("href", SOURCE.url);
 
   // Improved by talking about it, with a way back.
-  await page.getByRole("textbox", { name: "Ask for a change" }).fill("open on the problem");
-  await page.getByRole("button", { name: "Send" }).click();
+  const chat = await tell(page, "open on the problem");
+  await expect(chat.getByText("The first line now opens on the problem.")).toBeVisible();
+  await closeChat(page);
   await expect(first).toHaveValue("My week used to vanish by Tuesday.");
-  await expect(page.getByText("The first line now opens on the problem.")).toBeVisible();
   await page.getByRole("button", { name: "Undo the last change" }).click();
   await expect(first).toHaveValue(LINES[0].line);
 
   // Nothing is planned or made before they approve.
-  expect(asked.map((a) => a.task)).toEqual(["questions", "script", "script"]);
+  expect(asked.map((a) => a.task)).toEqual(["questions", "outline", "openings", "script", "script"]);
   await approve(page);
-  expect(asked.map((a) => a.task)).toEqual(["questions", "script", "script", "plan"]);
+  expect(asked.map((a) => a.task)).toEqual(["questions", "outline", "openings", "script", "script", "plan"]);
 
   // Film: a close-up, their screenshot with their voice, a graphic with their voice, a walk.
   await expect(page.getByText("Close-up")).toBeVisible();
@@ -286,7 +337,7 @@ test("an idea, a screenshot and a few takes become a finished reel", async ({ pa
   await expect(page.getByRole("button", { name: /^Shot \d,/ })).toHaveCount(4);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.getByText("Every shot checked").first()).toBeVisible({ timeout: 90_000 });
-  expect(asked).toHaveLength(4);
+  expect(asked).toHaveLength(6);
   await page.getByRole("button", { name: "Finish it", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Finish it" }).click();
   await page.getByRole("button", { name: "Make the video" }).click();
@@ -337,7 +388,7 @@ test("someone who will not film can have it filled, revoiced and filmed over lat
   await expect(page.getByRole("button", { name: "Update voice" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Shot", exact: true }).click();
-  await page.getByRole("button", { name: /(Change|Add) (the|an) animation/ }).click();
+  await page.getByRole("button", { name: /(Change|Add) animation/ }).click();
   const sheet = page.getByRole("dialog", { name: "Animation" });
   await sheet.getByRole("textbox", { name: "What should it show?" }).fill("show it as steps");
   await sheet.getByRole("button", { name: "Animate it" }).click();
@@ -347,13 +398,14 @@ test("someone who will not film can have it filled, revoiced and filmed over lat
   await expect.poll(() => asked.some((a) => a.task === "scene" && a.ask === "make it red" && a.now === SCENE)).toBe(true);
   await sheet.getByRole("button", { name: "Close dialog" }).click();
 
-  await page.getByRole("button", { name: "Film this instead" }).click();
-  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("button", { name: "Film it instead" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
   await page.getByRole("button", { name: "Film it instead" }).click();
   await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
   await expect(page.getByRole("button", { name: /^Replay/ })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Cut it", exact: true }).click();
   await page.getByRole("button", { name: /^Shot 1,/ }).click();
+  await page.getByRole("button", { name: "Words", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue("My week was a mess.");
   await page.getByRole("button", { name: "Shot", exact: true }).click();
   await page.getByRole("switch", { name: "Hear the voice-over" }).click();
@@ -373,16 +425,22 @@ test("when the AI fails nothing is lost and there is a way on", async ({ page })
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
-  await page.getByRole("button", { name: "Write a draft" }).click();
+  fail.add("outline");
+  await page.getByRole("button", { name: "Make the outline" }).click();
+  await expect(page.getByText("No outline today.")).toBeVisible();
+  fail.delete("outline");
+  await page.getByRole("button", { name: "Make the outline" }).click();
+  await page.getByRole("button", { name: "Skip to the script" }).click();
   await expect(page.getByText("No script today.")).toBeVisible();
   fail.delete("script");
-  await page.getByRole("button", { name: "Write a draft" }).click();
+  await page.getByRole("button", { name: "Skip to the script" }).click();
   await expect(page.getByRole("textbox", { name: "Line 4", exact: true })).toHaveValue(LINES[3].line);
 
   fail.add("script");
-  await page.getByRole("button", { name: "Make it shorter" }).click();
-  await expect(page.getByText("No script today.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Ask for a change" })).toHaveValue("Make it shorter");
+  const chat = await tell(page, "Make it shorter");
+  await expect(chat.getByText("No script today.")).toBeVisible();
+  await expect(chat.getByRole("textbox", { name: "Ask for a change" })).toHaveValue("Make it shorter");
+  await closeChat(page);
   await approveIt(page);
   await expect(page.getByText("No plan today.")).toBeVisible();
   await page.getByRole("button", { name: "Film without a plan" }).click();
@@ -422,12 +480,12 @@ test("an answer that comes too late does not undo what the person did", async ({
   await page.getByRole("button", { name: "Shot", exact: true }).click();
   const before = asked.filter((a) => a.task === "picture").length;
   pictures.close();
-  await page.getByRole("button", { name: "Try another picture" }).click();
+  await page.getByRole("button", { name: "Other picture" }).click();
   await expect.poll(() => asked.filter((a) => a.task === "picture").length).toBe(before + 1);
-  await page.getByRole("button", { name: "Remove the picture" }).click();
+  await page.getByRole("button", { name: "Remove picture" }).click();
   pictures.open();
   await expect(page.getByText("Making a picture…")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Remove the picture" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remove picture" })).toHaveCount(0);
 });
 
 test("a reel changed in another tab while it is filled keeps every voice", async ({ page, context }) => {
@@ -485,8 +543,7 @@ test("a copied voice reads the unsaid lines, and can be deleted", async ({ page 
   await draft(page);
   await approve(page);
   const read = async () => {
-    await page.getByRole("button", { name: "More options" }).click();
-    await page.getByRole("button", { name: "Read the unsaid lines for me" }).click();
+    await page.getByRole("button", { name: "Read it for me" }).click();
   };
   await read();
   await page.getByRole("button", { name: /^Copy my voice/ }).click();
@@ -510,16 +567,14 @@ test("a change in the chat never drops a take unasked, and a new number loses it
   await approve(page);
   await choose(page, "Upload", "e2e/fixtures/portrait.mp4");
   await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("navigation").getByRole("button", { name: /Write/ }).click();
+  await page.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /Write/ }).click();
   const first = page.getByRole("textbox", { name: "Line 1", exact: true });
-  const ask = page.getByRole("textbox", { name: "Ask for a change" });
   const answerWith = async (yes: boolean) => {
     const message = page.waitForEvent("dialog").then(async (d) => {
       await (yes ? d.accept() : d.dismiss());
       return d.message();
     });
-    await ask.fill("open on the problem");
-    await page.getByRole("button", { name: "Send" }).click();
+    await tell(page, "open on the problem");
     expect(await message).toContain("already recorded");
   };
   await answerWith(false);
@@ -527,18 +582,69 @@ test("a change in the chat never drops a take unasked, and a new number loses it
   await expect(first).toHaveValue(LINES[0].line);
   await answerWith(true);
   await expect(first).toHaveValue("My week used to vanish by Tuesday.");
+  await closeChat(page);
 
   await expect(page.getByRole("link", { name: /How long tasks take/ })).toBeVisible();
   await page.getByRole("textbox", { name: "Line 3", exact: true }).fill("People guess task times wrong by 90 percent.");
   await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(0);
 });
 
+test("the way back to the idea, the outline and the language is always open", async ({ page }) => {
+  const asked = await standIn(page);
+  await draft(page);
+  const trail = page.getByRole("navigation", { name: "Writing" });
+  await trail.getByRole("button", { name: "Outline" }).click();
+  const chat = await tell(page, "make it about the birthday");
+  await expect(chat.getByText("It now turns on the birthday.")).toBeVisible();
+  await closeChat(page);
+  await expect(page.getByText("The birthday I missed.")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("textbox", { name: "Your idea" })).toHaveValue("I built an app that plans my week");
+  await page.getByRole("button", { name: /^Your answers/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Who is it for?" })).toBeVisible();
+  await expect(page.getByText("Saved on this device")).toBeAttached();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Who is it for?" })).toBeVisible();
+
+  // The script was there all along, and moves to another language as a whole.
+  await trail.getByRole("button", { name: "Script" }).click();
+  await expect(page.getByRole("textbox", { name: "Line 4", exact: true })).toHaveValue(LINES[3].line);
+  await page.getByRole("button", { name: "English" }).click();
+  await page.getByRole("dialog", { name: "Language of the video" }).getByRole("button", { name: "Hinglish" }).click();
+  await expect(page.getByRole("button", { name: "Hinglish" })).toBeVisible();
+  expect(asked.at(-1)).toMatchObject({ task: "script", lang: "hinglish", lines: [{}, {}, {}, {}] });
+  await page.getByRole("button", { name: "Undo the last change" }).click();
+  await expect(page.getByRole("button", { name: "English" })).toBeVisible();
+});
+
+test("the chat goes on while filming and cutting, and what it changed can be undone", async ({ page }) => {
+  const asked = await standIn(page);
+  await draft(page);
+  await approve(page);
+  const chat = await tell(page, "make it green");
+  await expect(chat.getByText("The colour is green now.")).toBeVisible();
+  expect(asked.at(-1)).toMatchObject({ task: "direct", step: "shoot", at: 1 });
+  await closeChat(page);
+  await expect(page.getByText("A line from the chat.")).toBeVisible();
+  if (!isRail(page)) await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await chat.getByRole("button", { name: "Undo the last change" }).click();
+  await closeChat(page);
+  await expect(page.getByText(LINES[0].line)).toBeVisible();
+  await fillAll(page);
+  await toCut(page);
+  await tell(page, "make it green");
+  await expect(chat.getByRole("button", { name: "Undo the last change" })).toBeVisible();
+  await closeChat(page);
+  await page.getByRole("button", { name: "Style", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Green" })).toBeChecked();
+});
+
 test("a blank page leads back to the idea", async ({ page }) => {
   await standIn(page);
   await page.goto("/");
   await page.getByRole("button", { name: "I have a video" }).click();
-  await page.getByRole("navigation").getByRole("button", { name: /Write/ }).click();
-  await page.getByRole("button", { name: "Start from an idea" }).click();
+  await page.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /Write/ }).click();
+  await page.getByRole("navigation", { name: "Writing" }).getByRole("button", { name: "Idea" }).click();
   await expect(page.getByRole("textbox", { name: "Your idea" })).toBeVisible();
 });
 
@@ -546,14 +652,14 @@ test("the person picks how the reel opens, and can change their mind", async ({ 
   await standIn(page);
   await draft(page);
   const first = page.getByRole("textbox", { name: "Line 1", exact: true });
-  await page.getByRole("button", { name: "Other openings" }).click();
-  const sheet = page.getByRole("dialog", { name: "Pick an opening" });
-  await sheet.getByRole("button", { name: /40 percent wrong/ }).click();
-  await expect(sheet).toHaveCount(0);
+  await page.getByRole("button", { name: "New hook" }).click();
+  await expect(page.getByText("A planner with Tuesday torn out")).toBeVisible();
+  await page.getByRole("button", { name: /40 percent wrong/ }).click();
+  await page.getByRole("button", { name: "Use this hook" }).click();
   await expect(first).toHaveValue("You are 40 percent wrong about your day.");
   // The figure came from line 3, and so does its source.
   await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(2);
-  await page.getByRole("button", { name: "Undo rewrite" }).click();
+  await page.getByRole("button", { name: "Undo the last change" }).click();
   await expect(first).toHaveValue(LINES[0].line);
   await expect(page.getByRole("link", { name: /How long tasks take/ })).toHaveCount(1);
 });
@@ -569,8 +675,7 @@ test("without a camera the whole reel is animated, scored and exported", async (
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
-  await page.getByRole("button", { name: "Write a draft" }).click();
-  await expect(page.getByRole("textbox", { name: "Line 1", exact: true })).toHaveValue(LINES[0].line);
+  await writeIt(page);
   expect(asked.find((a) => a.task === "script")).toMatchObject({ lang: "hinglish", faceless: true });
   await approveIt(page);
   await page.getByRole("dialog").getByRole("button", { name: "Cut it" }).click({ timeout: 60_000 });
@@ -612,7 +717,7 @@ test("a take gets its animation, which can go anywhere around the person", async
   await toCut(page);
   await page.getByRole("button", { name: /^Shot 1,/ }).click();
   await page.getByRole("button", { name: "Shot", exact: true }).click();
-  await page.getByRole("button", { name: /(Change|Add) (the|an) animation/ }).click();
+  await page.getByRole("button", { name: /(Change|Add) animation/ }).click();
   const sheet = page.getByRole("dialog", { name: "Animation" });
   for (const [name, layout] of [["Below me", "below"], ["Behind me", "behind"], ["Me in a corner", "corner"]]) {
     await sheet.getByRole("button", { name }).click();
@@ -668,7 +773,7 @@ test("written code cannot reach the network, the storage or the page, and cannot
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
-  await page.getByRole("button", { name: "Write a draft" }).click();
+  await writeIt(page);
   await approveIt(page);
   await page.getByRole("dialog").getByRole("button", { name: "Cut it" }).click({ timeout: 60_000 });
   await expect(page.getByText(/didn’t work out/)).toBeVisible({ timeout: 120_000 });
@@ -704,7 +809,7 @@ test("the person picks the layout, the style, the character and the sound before
   await expect(page.getByRole("button", { name: "Tara" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "None", exact: true }).click();
-  expect(asked.map((a) => a.task)).toEqual(["questions", "script", "heroes"]);
+  expect(asked.map((a) => a.task)).toEqual(["questions", "outline", "script", "heroes"]);
   await page.getByRole("button", { name: "Plan my reel" }).click();
   await page.getByRole("dialog", { name: "Script done" }).getByRole("button", { name: "Film it" }).click();
   expect(asked.find((a) => a.task === "plan")).toMatchObject({ recipe: "light", motion: "story", hero: { name: "Tara" } });
@@ -754,10 +859,20 @@ test("someone without a camera can read their own lines", async ({ page }) => {
   expect(asked.filter((a) => a.task === "voice")).toHaveLength(1);
 });
 
+test("the first picture they picked with an opening is the one that is planned", async ({ page }) => {
+  const asked = await standIn(page);
+  await draft(page);
+  await page.getByRole("button", { name: "New hook" }).click();
+  await page.getByRole("button", { name: /^By Tuesday/ }).click();
+  await page.getByRole("button", { name: "Use this hook" }).click();
+  await approve(page);
+  expect(asked.find((a) => a.task === "plan")).toMatchObject({ opening: { seen: "evidence", see: "A planner with Tuesday torn out" } });
+});
+
 test("the person picks how the reel ends", async ({ page }) => {
   const asked = await standIn(page);
   await draft(page);
-  await page.getByRole("button", { name: "Other endings" }).click();
+  await page.getByRole("button", { name: "New ending" }).click();
   await page.getByRole("dialog", { name: "Pick an ending" }).getByRole("button", { name: /^Send this/ }).click();
   await expect(page.getByRole("textbox", { name: "Line 4", exact: true })).toHaveValue("Send this to whoever plans in their head.");
   await page.getByRole("button", { name: "Undo rewrite" }).click();

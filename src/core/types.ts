@@ -1,3 +1,5 @@
+import type { Opening, SeenHook } from "./hooks";
+
 export const TONES = ["direct", "story", "teach", "provoke", "chatty", "rally"] as const;
 export type Tone = (typeof TONES)[number];
 
@@ -35,7 +37,7 @@ export interface Graphic {
   suffix: string;
 }
 
-export const TRANSITIONS = ["cut", "zoom", "wipe", "fade"] as const;
+export const TRANSITIONS = ["cut", "whip", "zoom", "wipe", "fade"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 
 /**
@@ -54,7 +56,7 @@ export const RECIPES = ["mix", "top", "bottom", "light", "none", "motion"] as co
 export type Recipe = (typeof RECIPES)[number];
 
 /** How animations are drawn. auto leaves it to the director. */
-export const MOTIONS = ["auto", "type", "screens", "paper", "sketch", "story"] as const;
+export const MOTIONS = ["auto", "news", "essay", "collage", "docu", "poster", "type", "screens", "paper", "sketch", "story"] as const;
 export type Motion = (typeof MOTIONS)[number];
 
 export const HAIRS = ["short", "long", "bun", "curly", "cap", "scarf", "bald"] as const;
@@ -90,8 +92,23 @@ export interface Setup {
   done: boolean;
 }
 
-export const SOUNDS = ["whoosh", "pop", "boom", "ding", "tick", "riser"] as const;
+/** Composed on the device, in synth.ts. */
+export const COMPOSED = ["whoosh", "pop", "boom", "ding", "tick", "riser", "paper", "shutter"] as const;
+/** Recordings of the real thing, in public/sounds. */
+export const RECORDED = ["cash", "coins", "typing", "clock", "door", "applause", "heartbeat", "horn", "thunder"] as const;
+export const SOUNDS = [...COMPOSED, ...RECORDED] as const;
 export type SoundKind = (typeof SOUNDS)[number];
+
+/** Photographs one scene can choose from. Their names have one digit. */
+export const MOST_PHOTOS = 9;
+
+/** A real photograph to look for: what it is of, and whether it is wanted cut out of its background. */
+export interface PhotoWish {
+  find: string;
+  cut: boolean;
+  /** It is of a real person the line names, so it is only ever shown as it is. */
+  person?: boolean;
+}
 
 /** A scene written as code by the model. It only ever runs on the sandboxed stage, see `stage.ts`. */
 export interface Art {
@@ -103,6 +120,8 @@ export interface Art {
   /** What it was written for. When these change it no longer fits. */
   line: string;
   layout: Layout | "scene";
+  /** The photographs in it, under the names the code calls them by. */
+  photos?: { name: string; clipId: string; what: string; credit?: string; person?: boolean }[];
 }
 
 export const LETTERINGS = ["condensed", "round", "serif"] as const;
@@ -116,6 +135,8 @@ export interface Look {
   alt: string;
   ink: string;
   pop: string;
+  /** The style the director settled on when the person left it to them. */
+  style?: Motion;
 }
 
 export const MOODS = ["drive", "bright", "calm", "tense", "lofi"] as const;
@@ -217,6 +238,10 @@ export interface Shot {
   layout?: Layout;
   /** What the director wants to see, for whoever writes the scene. */
   visual?: string;
+  /** Photographs the director wants in it. */
+  photos?: PhotoWish[];
+  /** How the reel begins. Only the first shot has one. */
+  opening?: Opening;
   art?: Art | null;
   /** How big the music is here. stop leaves the voice alone for a moment. */
   energy?: Energy;
@@ -245,6 +270,34 @@ export interface Message {
   text: string;
 }
 
+/** The five beats every reel is built from, in this order. */
+export const BEATS = ["hook", "trigger", "outcome", "result", "action"] as const;
+export type BeatPart = (typeof BEATS)[number];
+export interface Beat {
+  part: BeatPart;
+  /** What happens in it. Not yet the words that are said. */
+  what: string;
+  /** A detail only the person has, asked for as a question, and what they said. */
+  missing: string;
+  answer: string;
+}
+export interface Outline {
+  angle: string;
+  format: string;
+  beats: Beat[];
+}
+
+/** A first line to pick, with its first picture. */
+export interface Hook {
+  line: string;
+  why: string;
+  seen: SeenHook;
+  see: string;
+}
+
+/** Where they are in Write. */
+export type Writing = "idea" | "questions" | "outline" | "hook" | "script";
+
 /** What the person told us before and while writing. */
 export interface Brief {
   /** The idea these questions were about. */
@@ -254,9 +307,14 @@ export interface Brief {
   /** How many of the questions and requests they have been through. */
   at: number;
   chat: Message[];
+  /** Missing on older reels: `writingAt` in project.ts works it out. */
+  view?: Writing;
+  outline?: Outline;
+  /** Hooks on offer, what they were written for, and the one that was picked. */
+  hooks?: { made: string; offers: Hook[]; picked: string };
 }
 
-export const CAPTION_LOOKS = ["marker", "block", "plain"] as const;
+export const CAPTION_LOOKS = ["marker", "mixed", "block", "plain"] as const;
 export type CaptionLook = (typeof CAPTION_LOOKS)[number];
 
 export interface Style {

@@ -12,6 +12,7 @@ import { ACCENTS as MADE_ACCENTS, useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
 import { useWorkshop } from "@/state/workshop";
 import { AnimationSheet, LayoutIcon } from "./animation-sheet";
+import { DirectChat } from "./chat";
 import { GraphicSheet } from "./graphic-sheet";
 import {
   ActionBar,
@@ -26,6 +27,7 @@ import {
   StepHead,
   timecode,
   Toggle,
+  Tools,
   useErrorText,
 } from "./kit";
 import { Monitor, usePlayback, usePlayhead, type Playback } from "./player";
@@ -40,6 +42,7 @@ import { useListening } from "./use-listening";
 
 const ACCENTS = [
   { value: MADE_ACCENTS.yellow, name: "Yellow" },
+  { value: MADE_ACCENTS.amber, name: "Amber" },
   { value: MADE_ACCENTS.green, name: "Green" },
   { value: MADE_ACCENTS.blue, name: "Blue" },
   { value: MADE_ACCENTS.pink, name: "Pink" },
@@ -151,7 +154,7 @@ function CaptionText({ shot }: { shot: Shot }) {
   );
 }
 
-type Tool = "words" | "trim" | "shot";
+type Panel = "words" | "trim" | "shot";
 
 /** What a card shows or a made voice says. Keeps an emptied card in the reel while it is being retyped. */
 function CardText({ shot }: { shot: Shot }) {
@@ -185,7 +188,7 @@ function ShotPanel({
   onGraphic: () => void;
   onRedraw: (() => void) | null;
   onMove: () => void;
-  tool: Tool;
+  tool: Panel;
   shot: Shot;
   onTrim: (edge: "start" | "end") => void;
 }) {
@@ -262,29 +265,28 @@ function ShotPanel({
           onChange={(voiceOver) => updateShot(shot.id, { voiceOver })}
         />
       )}
-      <div>
-        {(clip || hasScene(shot) || shot.card) && shot.line.trim() && (
-          <Row
-            icon="spark"
-            label={ai ? (shot.visual ? "Change the animation" : "Add an animation") : shot.graphic ? "Change the graphic" : "Add a graphic"}
-            onClick={onGraphic}
-          />
-        )}
-        {onRedraw && !shot.visual && <Row icon="flip" label={shot.picture ? "Try another picture" : "Add a picture"} onClick={onRedraw} />}
-        {!clip && shot.picture && shot.role !== "asset" && (
-          <Row icon="close" label="Remove the picture" onClick={() => updateShot(shot.id, { picture: null, pictureIdea: null, ...(shot.graphic ? {} : { graphic: plainWords(shot.line) }) })} />
-        )}
-        {others[0]?.id !== shot.id && <Row icon="back" label="Move earlier" onClick={() => swap(-1)} />}
-        {others.at(-1)?.id !== shot.id && <Row icon="arrow" label="Move later" onClick={() => swap(1)} />}
-        <Row
-          icon="camera"
-          label={clip ? "Film or replace this shot" : "Film this instead"}
-          onClick={() => {
-            setFocusShot(shot.id);
-            setStep("shoot");
-          }}
-        />
-      </div>
+      <Tools
+        label="This shot"
+        tools={[
+          (!!clip || hasScene(shot) || shot.card) && !!shot.line.trim() && {
+            icon: "spark", label: ai ? (shot.visual ? "Change animation" : "Add animation") : shot.graphic ? "Change graphic" : "Add a graphic", act: onGraphic,
+          },
+          !!onRedraw && !shot.visual && { icon: "flip", label: shot.picture ? "Other picture" : "Add a picture", act: onRedraw },
+          !clip && !!shot.picture && shot.role !== "asset" && {
+            icon: "close", label: "Remove picture", act: () => updateShot(shot.id, { picture: null, pictureIdea: null, ...(shot.graphic ? {} : { graphic: plainWords(shot.line) }) }),
+          },
+          {
+            icon: "camera",
+            label: clip ? "Film it again" : "Film it instead",
+            act: () => {
+              setFocusShot(shot.id);
+              setStep("shoot");
+            },
+          },
+          others[0]?.id !== shot.id && { icon: "back", label: "Move earlier", act: () => swap(-1) },
+          others.at(-1)?.id !== shot.id && { icon: "arrow", label: "Move later", act: () => swap(1) },
+        ]}
+      />
     </div>
   );
 }
@@ -353,6 +355,7 @@ function LookPanel({ onListen, onMusic, busy }: { onListen: () => void; onMusic:
           value={style.look}
           options={[
             { value: "marker", label: "Marker" },
+            { value: "mixed", label: "Paper" },
             { value: "block", label: "Block" },
             { value: "plain", label: "Plain" },
           ]}
@@ -452,7 +455,7 @@ export function CutStep() {
   const [makeError, setMakeError] = useState("");
   const errorText = useErrorText();
   const { cheer, advance } = useRewards();
-  const [tool, setTool] = useState<Tool | "style">("words");
+  const [tool, setTool] = useState<Panel | "style">("shot");
   const playback = usePlayback();
   const { status, finished, refresh, run, cancel } = useListening();
   const segments = timeline.segments;
@@ -586,7 +589,7 @@ export function CutStep() {
     );
   }
   return (
-    <div className="page md:grid md:max-w-4xl md:grid-cols-[300px_minmax(0,1fr)] md:items-start md:gap-12">
+    <div className="page md:grid md:max-w-4xl md:grid-cols-[300px_minmax(0,1fr)] md:items-start md:gap-12 min-[1360px]:max-[1500px]:grid-cols-[260px_minmax(0,1fr)] min-[1360px]:max-[1500px]:gap-8">
       <div className="mb-4 max-md:order-2 md:sticky md:top-8">
         <Monitor playback={playback} />
       </div>
@@ -634,13 +637,13 @@ export function CutStep() {
             </p>
           )}
           <div className="mt-4 mb-4">
-            <Segmented<Tool | "style">
+            <Segmented<Panel | "style">
               label="Tools"
               value={tool}
               options={[
+                { value: "shot", label: "Shot" },
                 { value: "words", label: "Words" },
                 { value: "trim", label: "Trim" },
-                { value: "shot", label: "Shot" },
                 { value: "style", label: "Style" },
               ]}
               onChange={setTool}
@@ -678,7 +681,7 @@ export function CutStep() {
               </Button>
             </div>
           )}
-          {status.state === "failed" && tool === "words" && (
+          {status.state === "failed" && (tool === "words" || tool === "shot") && (
             <div role="alert" className="mt-1 flex items-center justify-between gap-2 text-sm text-soft">
               {wordless
                 ? "We couldn’t listen to your video. Try again, or type the captions."
@@ -688,12 +691,13 @@ export function CutStep() {
               </Button>
             </div>
           )}
-          {status.state === "idle" && rough && tool === "words" && (
+          {status.state === "idle" && rough && (tool === "words" || tool === "shot") && (
             <Button variant="quiet" className="mt-1 -ml-5 self-start text-sm" onClick={listen}>
               Match to my voice (80 MB, once)
             </Button>
           )}
           <ActionBar>
+            <DirectChat step="cut" shotId={selected.shot.id} disabled={!!making} />
             <Button variant="primary" size="lg" disabled={!!making} onClick={() => advance("finish")}>
               Finish it
             </Button>

@@ -5,18 +5,20 @@ import { INK } from "./paint";
 import { captionBand, safeArea } from "./safe";
 import { Scene, SceneError, type Setting } from "./stage";
 import { isHalf, type Segment } from "./timeline";
-import { FPS, FRAME_H, FRAME_W, type Clip, type Layout, type Project } from "./types";
+import { FPS, FRAME_H, FRAME_W, type Clip, type Layout, type Project, type Shot } from "./types";
 
 /** Half the frame, for the layouts that share it. */
 export const HALF = FRAME_H / 2;
 
 type Reel = Pick<Project, "look" | "style" | "language" | "brief">;
 
-/** Everything of the person's a scene may show: what its shot is about first. */
-function picturesFor(segment: Segment, clips: ReadonlyMap<string, Clip>): Clip[] {
-  const id = segment.shot.picture;
-  const clip = id ? clips.get(id) : undefined;
-  return clip ? [clip] : [];
+/** The pictures a scene may show, by the names it knows them by: the person's own as pic1, and photographs that were found. */
+export function picturesFor(shot: Pick<Shot, "picture" | "art">, clips: ReadonlyMap<string, Clip>): Map<string, Clip> {
+  const all = [...(shot.picture ? [["pic1", shot.picture] as const] : []), ...(shot.art?.photos ?? []).map((p) => [p.name, p.clipId] as const)];
+  return new Map(all.flatMap(([name, id]) => {
+    const clip = clips.get(id);
+    return clip ? [[name, clip] as const] : [];
+  }));
 }
 
 async function loudness(segment: Segment, clips: ReadonlyMap<string, Clip>): Promise<number[]> {
@@ -35,6 +37,18 @@ async function loudness(segment: Segment, clips: ReadonlyMap<string, Clip>): Pro
   return levels.map((l) => Math.round((l / most) * 100) / 100);
 }
 
+/** Half a frame that is still sliding into its place has moved enough. */
+const whips = (s: Segment) => !(s.fresh && isHalf(s.layout));
+
+/** The pages a line stands on, by headline and site, so that a scene shows what is really written there. */
+export const pagesOf = (shot: Pick<Shot, "sources">) =>
+  (shot.sources ?? []).flatMap(({ title, url }) => {
+    const site = URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : "";
+    // Pages end their title with their own name, which stands above it already.
+    const clean = title.replace(/\s+/g, " ").replace(/\s[|–—-]\s[^|–—-]{2,40}$/, "").trim().slice(0, 140);
+    return site && clean ? [{ title: clean, site }] : [];
+  });
+
 /** What the scene of a segment is told. Exported so a scene can be tried before it is kept. */
 export async function settingFor(segment: Segment, reel: Reel, clips: ReadonlyMap<string, Clip>, layout: Layout | "scene", speaks: boolean): Promise<Setting> {
   const { style, language } = reel;
@@ -52,6 +66,9 @@ export async function settingFor(segment: Segment, reel: Reel, clips: ReadonlyMa
     band: style.captionsOn && !speaks ? captionBand(layout, style.captionY) : null,
     solid: layout !== "over",
     locale: language === "en" ? "en-US" : "en-IN",
+    sources: pagesOf(segment.shot),
+    enter: whips(segment) && segment.index > 0 && segment.shot.transition === "whip",
+    leave: whips(segment) && segment.leaves === "whip",
   };
 }
 
@@ -92,13 +109,13 @@ export class Act {
 const acts = new Map<string, Act>();
 const KEPT = 40;
 
-export function rehearse(code: string, setting: Promise<Setting> | Setting, pictures: readonly Clip[]): Act {
+export function rehearse(code: string, setting: Promise<Setting> | Setting, pictures: ReadonlyMap<string, Clip>): Act {
   return new Act(
     (async () => {
       const open = new Map<string, ImageBitmap>();
-      for (const [i, p] of pictures.entries()) {
+      for (const [name, p] of pictures) {
         const image = (await openPicture(p))?.image;
-        if (image instanceof ImageBitmap) open.set(`pic${i + 1}`, image);
+        if (image instanceof ImageBitmap) open.set(name, image);
       }
       return new Scene(code, await setting, open);
     })(),
@@ -110,9 +127,9 @@ export function actFor(segment: Segment, reel: Reel, clips: ReadonlyMap<string, 
   const { art } = segment.shot;
   if (!segment.layout || !art) return null;
   const { look, style, language } = reel;
-  const pictures = picturesFor(segment, clips);
+  const pictures = picturesFor(segment.shot, clips);
   const key = JSON.stringify([
-    art.code, segment.layout, segment.frames, segment.sound, segment.words, look, style.accent, style.lettering, style.captionsOn, language, pictures.map((p) => p.id),
+    art.code, segment.layout, segment.frames, segment.sound, segment.words, look, style.accent, style.lettering, style.captionsOn, language, [...pictures].map(([name, p]) => [name, p.id]), segment.index > 0 && segment.shot.transition === "whip", segment.leaves === "whip", segment.fresh, segment.shot.sources,
   ]);
   let act = acts.get(key);
   if (act) acts.delete(key);
@@ -132,5 +149,3 @@ export function forgetAct(act: Act) {
   for (const [key, a] of acts) if (a === act) acts.delete(key);
   act.drop();
 }
-
-export { picturesFor };

@@ -4,6 +4,7 @@ import { drawFrame, type Picture } from "./draw";
 import { openPicture } from "./media";
 import { loadFonts } from "./paint";
 import { Mix } from "./sound";
+import { isSticker } from "./setup";
 import type { Segment, Timeline } from "./timeline";
 import { FPS, FRAME_H, FRAME_W, SAMPLE_RATE, type Clip, type Project } from "./types";
 
@@ -24,7 +25,7 @@ const SMALL = 0.5;
 const AT_ONCE = DRAWN_AHEAD;
 
 /** What of a reel the player needs besides its shots. */
-export type Reel = Pick<Project, "style" | "look" | "language" | "brief" | "music">;
+export type Reel = Pick<Project, "style" | "look" | "language" | "brief" | "music" | "setup">;
 
 interface Deck {
   video: HTMLVideoElement;
@@ -272,7 +273,7 @@ export class Player {
     // Nothing drawn yet: hold the last picture rather than flash the version without its scene.
     if (!image && this.act(segment)) return;
     const cut = segment.layout === "behind" && !!this.cutter;
-    drawFrame(this.ctx, segment, this.state.frame - segment.startFrame, image && cut && picture && this.cutter ? this.cutter.cut(picture) : picture, this.reel.style, { image, cut });
+    drawFrame(this.ctx, segment, this.state.frame - segment.startFrame, image && cut && picture && this.cutter ? this.cutter.cut(picture, isSticker(this.reel)) : picture, this.reel.style, { image, cut });
   }
 
   private mix(segment: Segment): Promise<AudioBuffer> {

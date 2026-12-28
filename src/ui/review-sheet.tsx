@@ -129,7 +129,7 @@ export function ReviewSheet({ close, onRetake }: { close: () => void; onRetake: 
 }
 
 /** What can be measured on this device without asking anybody. */
-async function measure(clip: Clip, shot: Shot, light: number): Promise<string[]> {
+async function measure(clip: Clip, shot: Shot, light: number, first: boolean): Promise<string[]> {
   const { samples, sampleRate, speech } = await clipSound(clip);
   const facts: string[] = [];
   const seconds = shot.trimEnd - shot.trimStart;
@@ -145,7 +145,7 @@ async function measure(clip: Clip, shot: Shot, light: number): Promise<string[]>
     const pace = countWords(shot.line) / Math.max(0.5, speech.reduce((t, r) => t + r.end - r.start, 0));
     if (pace > 4.2) facts.push("spoken very fast");
     if (pace < 1.5) facts.push("spoken slowly");
-    if (speech[0].start - shot.trimStart > 0.8) facts.push(`starts talking after ${(speech[0].start - shot.trimStart).toFixed(1)} s`);
+    if (speech[0].start - shot.trimStart > (first ? 0.5 : 0.8)) facts.push(`starts talking after ${(speech[0].start - shot.trimStart).toFixed(1)} s`);
   }
   if (seconds > 14) facts.push("a long take for one line");
   return facts;
@@ -162,7 +162,7 @@ export async function judge(shot: Shot, clip: Clip, first: boolean, lang: string
     {
       task: "coach", lang, first, heard, frames, line: shot.line.trim().slice(0, 600), direction: shot.direction.slice(0, 600),
       angle: shot.angle ?? "close", take: Math.min(99, takes), before: before ? `Score ${before.score}. ${before.fix}`.slice(0, 300) : "",
-      seconds: shot.trimEnd - shot.trimStart, facts: await measure(clip, shot, light),
+      seconds: shot.trimEnd - shot.trimStart, facts: await measure(clip, shot, light, first),
     },
     signal,
   );

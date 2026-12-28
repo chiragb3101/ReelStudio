@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newShot } from "./project";
-import { fitRecipe, heroOptions, isLight, relayout } from "./setup";
+import { fitRecipe, heroOptions, isLight, isSticker, relayout, styleOf } from "./setup";
 import { aboutOf, NOBODY, readProfile } from "./profile";
 import type { Art, Hero, Shot } from "./types";
 
@@ -34,6 +34,14 @@ describe("what the person chose about the layout", () => {
     expect(isLight(setup, "over")).toBe(true);
     expect(isLight(setup, "scene")).toBe(false);
     expect(isLight(undefined, "over")).toBe(false);
+  });
+  it("takes the director's style only when none was picked", () => {
+    const setup = { recipe: "mix", motion: "auto", hero: null, bed: "soft", reader: "app", done: true } as const;
+    const look = { bg: "", alt: "", ink: "", pop: "", motif: "", style: "collage" } as const;
+    expect(styleOf({ setup, look })).toBe("collage");
+    expect(isSticker({ setup, look })).toBe(true);
+    expect(styleOf({ setup: { ...setup, motion: "type" }, look })).toBe("type");
+    expect(styleOf({})).toBe("auto");
   });
   it("turns a character into code that is only data", () => {
     const hero: Hero = { name: "Mira", note: "", hair: "bun", skin: 3, top: "#2E7D6B", hairColor: "#1B1B1B", glasses: true, beard: false };

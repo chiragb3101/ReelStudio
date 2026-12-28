@@ -143,8 +143,8 @@ ipcMain.handle("save-key", async (event, name, value) => {
 let window = null;
 function openWindow() {
   window = new BrowserWindow({
-    width: 1120,
-    height: 900,
+    width: 1440,
+    height: 940,
     minWidth: 390,
     minHeight: 640,
     title: "ReelStudio",

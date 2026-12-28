@@ -199,6 +199,12 @@
   .chip {
     @apply min-h-11 rounded-full bg-mist px-4 text-sm aria-pressed:bg-ink aria-pressed:text-white;
   }
+  .tool {
+    @apply flex min-h-15 min-w-0 flex-col items-center justify-center gap-1 rounded-2xl bg-mist px-1 py-2 text-center text-xs leading-tight font-medium aria-pressed:bg-ink aria-pressed:text-white;
+  }
+  .tool:hover:enabled:not([aria-pressed="true"]) {
+    background-color: var(--color-rule);
+  }
   .spinner {
     @apply inline-block size-4 animate-spin rounded-full border-[3px] border-current border-r-transparent;
   }

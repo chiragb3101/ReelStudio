@@ -3,23 +3,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
 import type { AiResult } from "@/core/ai-contract";
+import { askFor, FORMATS, type Format } from "@/core/formats";
 import { aboutOf, myProfile } from "@/core/profile";
-import { countWords, figures, isApproved, newShot, speakingSeconds, splitIntoLines, withoutLost } from "@/core/project";
-import { MAX_REEL_SECONDS, type Shot, type Source } from "@/core/types";
+import { countWords, figures, hooksFor, isApproved, newBrief, newShot, opens, reworded, speakingSeconds, splitIntoLines, writingAt } from "@/core/project";
+import { MAX_REEL_SECONDS, SPOKEN, type Beat, type BeatPart, type Hook, type Outline, type Shot, type Source, type Spoken, type Writing } from "@/core/types";
 import { useMaker } from "@/state/maker";
 import { useStudio } from "@/state/studio";
-import { Idea, Questions, Working } from "./idea";
-import {
-  ActionBar,
-  Button,
-  Dialog,
-  Icon,
-  IconButton,
-  Notice,
-  Row,
-  StepHead,
-  useErrorText,
-} from "./kit";
+import { useUndo, type Undo } from "@/state/undo";
+import { Chat, useRail } from "./chat";
+import { Idea, Questions, SPOKEN_NAMES, Working } from "./idea";
+import { ActionBar, Button, Dialog, Icon, Notice, Row, StepHead, Tools, useBackGuard, useErrorText } from "./kit";
 import { useRewards } from "./rewards";
 import { SetupFlow } from "./setup";
 
@@ -44,17 +37,57 @@ function Grow(props: ComponentProps<"textarea">) {
   return <textarea ref={ref} rows={1} {...props} />;
 }
 
-/** Idea, then questions, then a script that is worked on until the person approves it. */
+const TRAIL = [
+  { view: "idea", name: "Idea" },
+  { view: "outline", name: "Outline" },
+  { view: "hook", name: "Hook" },
+  { view: "script", name: "Script" },
+] as const;
+
+/** Where the script comes from, one tap away in both directions. */
+function Trail({ at, open, go }: { at: Writing; open: (view: Writing) => boolean; go: (view: Writing) => void }) {
+  const now = at === "questions" ? "idea" : at;
+  return (
+    <nav aria-label="Writing" className="mx-auto mb-5 w-full max-w-lg px-6">
+      <ol className="flex rounded-full bg-mist p-1">
+        {TRAIL.map(({ view, name }) => (
+          <li key={view} className="flex-1">
+            <button
+              type="button"
+              aria-current={view === now ? "page" : undefined}
+              disabled={!open(view)}
+              onClick={() => go(view)}
+              className="min-h-11 w-full rounded-full px-1 text-sm aria-[current]:bg-white aria-[current]:font-semibold aria-[current]:shadow-[0_1px_4px_#17150f1f]"
+            >
+              {name}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+/** An idea, an outline of it, a hook to pick, then a script that is worked on until the person approves it. */
 export function WriteStep() {
   const { project, ai, update, peek } = useStudio();
   const { advance } = useRewards();
   const maker = useMaker();
-  const [byHand, setByHand] = useState(false);
+  const undo = useUndo();
   const [choosing, setChoosing] = useState(false);
+  /** Something on this screen is being changed, so it stays in sight. */
+  const [revising, setRevising] = useState(false);
   const [error, setError] = useState("");
   const errorText = useErrorText();
   const { brief, shots } = project;
+  const view = ai ? writingAt(project) : "script";
+  const written = shots.some((s) => s.line.trim());
 
+  const show = (next: Writing) => {
+    setError("");
+    window.scrollTo(0, 0);
+    update((p) => ({ brief: { ...(p.brief ?? newBrief()), view: next } }));
+  };
   async function run(work: () => Promise<boolean>): Promise<boolean> {
     setError("");
     try {
@@ -64,14 +97,37 @@ export function WriteStep() {
       return false;
     }
   }
-  async function next() {
-    if (brief && brief.about === project.idea.trim() && brief.questions.length + brief.assets.length) {
-      return update({ brief: { ...brief, at: 0 } });
+  /** Changes what is on screen. Throws what went wrong. */
+  async function revise(ask: string): Promise<boolean> {
+    setRevising(true);
+    try {
+      return await (view === "outline" ? maker.outline(ask) : view === "hook" ? maker.hooks(ask) : maker.script({ ask }));
+    } finally {
+      setRevising(false);
     }
-    // Nothing to ask is fine too: then it goes straight to writing.
+  }
+  async function next() {
+    const same = brief?.about === project.idea.trim();
+    if (same && brief?.outline) return show("outline");
+    if (same && brief && brief.questions.length + brief.assets.length) {
+      return update({ brief: { ...brief, at: 0, view: "questions" } });
+    }
+    // Nothing to ask is fine too: then it goes straight to the outline.
     if (!(await run(maker.question))) return;
     const asked = peek().brief;
-    if (asked && !asked.questions.length && !asked.assets.length) await run(() => maker.script());
+    if (asked && !asked.questions.length && !asked.assets.length) await run(() => maker.outline());
+  }
+  function hook() {
+    const { hooks } = peek().brief ?? {};
+    if (hooks?.made === hooksFor(peek())) return show("hook");
+    void run(() => maker.hooks());
+  }
+  /** Once there is a script, its lines move to the new language with it. */
+  function speak(language: string) {
+    if (language === project.language) return;
+    if (!written) return update({ language });
+    const name = language === "en" ? "English" : language === "hi" ? "Hindi" : "Hinglish";
+    void run(() => undo.keep(() => maker.script({ ask: `Say the whole script in ${name}, the way people really speak it, not translated word for word. Keep the story and the order of the lines.`, language })));
   }
   async function approve() {
     update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
@@ -86,161 +142,271 @@ export function WriteStep() {
   }
 
   const { making } = maker;
-  // While a script is being changed it stays on screen, with the conversation.
-  if (making && !(making.stage === "writing" && shots.length)) return <Working making={making} stop={maker.stop} />;
+  if (making && !revising) return <Working making={making} stop={maker.stop} />;
   if (choosing) return <SetupFlow onDone={() => void approve()} onBack={() => setChoosing(false)} />;
-  if (ai && !byHand && !shots.length) {
-    if (brief && brief.questions.length + brief.assets.length > 0 && brief.at >= 0) {
-      return (
-        <Questions
-          brief={brief}
-          error={error}
-          onDone={() => void run(() => maker.script())}
-          onBack={() => update((p) => ({ brief: { ...(p.brief ?? brief), at: -1 } }))}
-        />
-      );
-    }
-    return (
-      <Idea
-        error={error}
-        onNext={() => void next()}
-        onWrite={() => setByHand(true)}
-        onVideo={() => update({ shots: [newShot()], step: "shoot" })}
-      />
-    );
-  }
+  const talk = { onAsk: revise, onStop: maker.stop, undo };
+  const open = (v: Writing) => !revising && (v === "idea" || (v === "outline" ? !!brief?.outline : v === "hook" ? !!brief?.outline || written : written || view === "script"));
   return (
-    <Lines
-      problem={error}
-      revising={!!making}
-      onAsk={(ask) => run(() => maker.script(ask))}
-      onStop={maker.stop}
-      onApprove={() => void approve()}
-      onIdea={() => {
-        setByHand(false);
-        update({ shots: [] });
-      }}
-      onFilm={() => {
-        update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
-        advance("shoot");
-      }}
-    />
+    <>
+      {ai && <Trail at={view} open={open} go={(v) => (v === "hook" ? hook() : show(v))} />}
+      {view === "questions" && brief ? (
+        <Questions brief={brief} error={error} onDone={() => void run(() => maker.outline())} onBack={() => show("idea")} />
+      ) : view === "outline" && brief?.outline ? (
+        <Beats {...talk} key="outline" outline={brief.outline} error={error} busy={revising} ask={(text) => void run(() => undo.keep(() => revise(text)))} onNext={hook} onSkip={() => void run(() => maker.script({ fresh: true }))} onBack={() => show("idea")} />
+      ) : view === "hook" ? (
+        <Hooks
+          {...talk}
+          error={error}
+          busy={revising}
+          onMore={() => void run(() => revise("Show me five others"))}
+          onUse={(offer) => {
+            void undo.keep(async () => {
+              const first = peek().shots.find((s) => s.line.trim());
+              if (first) update((p) => ({ shots: reworded(p.shots, first.id, offer.line).map((s) => (s.id === first.id ? { ...s, ...opens(offer) } : s)) }));
+              show("script");
+              return true;
+            });
+          }}
+          onWrite={(offer) => void run(() => undo.keep(() => maker.script({ fresh: true, hook: offer })))}
+          onBack={() => show(brief?.outline ? "outline" : "script")}
+        />
+      ) : view === "script" ? (
+        <Lines
+          {...talk}
+          problem={error}
+          revising={revising}
+          ask={(text) => void run(() => undo.keep(() => revise(text)))}
+          onHook={hook}
+          onLanguage={speak}
+          onApprove={() => void approve()}
+          onFilm={() => {
+            update({ shots: peek().shots.filter((s) => s.line.trim() || s.clipId || s.direction) });
+            advance("shoot");
+          }}
+        />
+      ) : (
+        <Idea
+          error={error}
+          begun={written}
+          onNext={() => void next()}
+          onWrite={() => show("script")}
+          onVideo={() => update({ shots: [newShot()], step: "shoot" })}
+          onAnswers={brief && brief.about === project.idea.trim() && brief.questions.length + brief.assets.length ? () => update({ brief: { ...brief, at: 0, view: "questions" } }) : null}
+          onLanguage={speak}
+        />
+      )}
+    </>
   );
 }
 
-type Part = "opening" | "ending";
-
-const IDEAS = ["Make it shorter", "Add a fact with a source", "Sound more like me"];
-
-/** Asking for changes, next to the script they change. */
-function Chat({
-  revising,
-  onAsk,
-  onStop,
-  onOther,
-}: {
-  revising: boolean;
+interface TalkProps {
   onAsk: (ask: string) => Promise<boolean>;
   onStop: () => void;
-  onOther: (part: Part) => void;
-}) {
-  const { project } = useStudio();
-  const chat = project.brief?.chat ?? [];
-  const [ask, setAsk] = useState("");
-  const [all, showAll] = useState(false);
-  const [sent, setSent] = useState("");
-  const shown = all ? chat : chat.slice(-2);
-  async function send(text: string) {
-    const wish = text.trim();
-    if (wish.length < 2 || revising) return;
-    setAsk("");
-    setSent(wish);
-    // What was asked comes back into the field if it did not work.
-    if (!(await onAsk(wish))) setAsk((now) => now || wish);
-    setSent("");
-  }
-  const bubble = (from: "you" | "app") =>
-    `max-w-[85%] rounded-3xl px-4 py-2.5 wrap-anywhere ${from === "you" ? "self-end bg-ink text-white" : "self-start bg-mist"}`;
+  undo: Undo;
+}
+
+/** A change is on its way that was not asked for in the chat. */
+function Busy({ stop }: { stop: () => void }) {
   return (
-    <section aria-label="Improve the script" className="mt-6">
-      {chat.length > 2 && !all && (
-        <Button variant="quiet" className="mb-1 -ml-5 text-sm" onClick={() => showAll(true)}>
-          Earlier messages
-        </Button>
-      )}
-      <div aria-live="polite" className="flex flex-col gap-2">
-        {shown.map((m, i) => (
-          <p key={chat.length - shown.length + i} className={bubble(m.from)}>
-            <span className="sr-only">{m.from === "you" ? "You: " : "ReelStudio: "}</span>
-            {m.text}
-          </p>
-        ))}
-        {revising && (
-          <>
-            {sent && <p className={bubble("you")}>{sent}</p>}
-            <p className={`flex items-center gap-3 ${bubble("app")}`}>
-              <span className="spinner" />
-              Working on it…
-              <button type="button" className="min-h-11 px-2 font-semibold" onClick={onStop}>
-                Stop
-              </button>
-            </p>
-          </>
-        )}
-      </div>
-      {chat.length < 3 && !revising && (
-        <div role="group" aria-label="Suggestions" className="-mx-6 mt-3 flex gap-2 overflow-x-auto px-6 [scrollbar-width:none]">
-          <button type="button" className="chip shrink-0" onClick={() => onOther("opening")}>
-            Other openings
-          </button>
-          <button type="button" className="chip shrink-0" onClick={() => onOther("ending")}>
-            Other endings
-          </button>
-          {IDEAS.map((t) => (
-            <button key={t} type="button" className="chip shrink-0" onClick={() => void send(t)}>
-              {t}
-            </button>
-          ))}
-        </div>
-      )}
-      <form
-        className="mt-3 flex items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send(ask);
-        }}
-      >
-        <input
-          aria-label="Ask for a change"
-          placeholder="Ask for a change"
-          maxLength={1000}
-          value={ask}
-          onChange={(e) => setAsk(e.target.value)}
-          className="field"
-        />
-        <IconButton label="Send" type="submit" variant="secondary" disabled={revising || ask.trim().length < 2}>
-          <Icon name="up" />
-        </IconButton>
-      </form>
-    </section>
+    <p role="status" className="mb-3 flex items-center gap-3 rounded-2xl bg-mist px-4 py-1 text-sm">
+      <span className="spinner" />
+      <span className="flex-1">Working on it…</span>
+      <button type="button" className="min-h-11 px-2 font-semibold" onClick={stop}>
+        Stop
+      </button>
+    </p>
   );
 }
 
-const PARTS: Record<Part, { title: string; wait: string }> = {
-  opening: { title: "Pick an opening", wait: "Trying a few ways to begin…" },
-  ending: { title: "Pick an ending", wait: "Trying a few ways to end…" },
+const BEAT: Record<BeatPart, { name: string; what: string }> = {
+  hook: { name: "Hook", what: "Why they stop" },
+  trigger: { name: "Trigger", what: "What set it off" },
+  outcome: { name: "Outcome", what: "What you did" },
+  result: { name: "Result", what: "Why it matters to them" },
+  action: { name: "Call to action", what: "What they do next" },
 };
 
-/** Different ways to begin or end, to pick one from. */
-function Others({ part, shots, onPick, close }: { part: Part; shots: readonly Shot[]; onPick: (line: string) => void; close: () => void }) {
+/** What happens, before any words: five beats to change, and what only the person can add. */
+function Beats({
+  outline,
+  error,
+  busy,
+  ask,
+  onNext,
+  onSkip,
+  onBack,
+  ...talk
+}: TalkProps & { outline: Outline; error: string; busy: boolean; ask: (text: string) => void; onNext: () => void; onSkip: () => void; onBack: () => void }) {
+  const { update } = useStudio();
+  const [telling, setTelling] = useState(false);
+  useBackGuard(onBack);
+  const change = (part: BeatPart, patch: Partial<Beat>) =>
+    update((p) => (p.brief?.outline ? { brief: { ...p.brief, outline: { ...p.brief.outline, beats: p.brief.outline.beats.map((b) => (b.part === part ? { ...b, ...patch } : b)) } } } : {}));
+  return (
+    <div className="page">
+      <StepHead title="Your outline" aside={FORMATS.find((f) => f.id === outline.format)?.name}>
+        {outline.angle}
+      </StepHead>
+      {busy && <Busy stop={talk.onStop} />}
+      <ol className="grid gap-3">
+        {outline.beats.map((b) => (
+          <li key={b.part} className="rounded-3xl border border-rule px-5 pt-4 pb-3">
+            <h2 className="flex items-baseline justify-between gap-3">
+              <span className="font-semibold">{BEAT[b.part].name}</span>
+              <span className="text-sm text-soft">{BEAT[b.part].what}</span>
+            </h2>
+            <Grow
+              aria-label={BEAT[b.part].name}
+              readOnly={busy}
+              maxLength={1200}
+              value={b.what}
+              onChange={(e) => change(b.part, { what: e.target.value })}
+              className="mt-1 block w-full resize-none overflow-hidden bg-transparent py-1 leading-7 outline-none!"
+            />
+            {b.missing && (
+              <label className="mt-2 mb-1 block rounded-2xl bg-butter p-4 text-sm">
+                {b.missing}
+                <Grow
+                  aria-label={b.missing}
+                  readOnly={busy}
+                  maxLength={1000}
+                  placeholder="Only you know this"
+                  value={b.answer}
+                  onChange={(e) => change(b.part, { answer: e.target.value })}
+                  className="mt-2 block w-full resize-none overflow-hidden rounded-xl bg-white px-3 py-2.5 text-base placeholder:text-soft"
+                />
+              </label>
+            )}
+          </li>
+        ))}
+      </ol>
+      <Tools
+        label="Change the outline"
+        className="mt-3"
+        tools={[
+          { icon: "swap", label: "Tell it another way", act: () => setTelling(true), disabled: busy },
+          { icon: "bolt", label: "Make it bolder", act: () => ask("Make it bolder: a braver hook, and higher stakes, with nothing made up"), disabled: busy },
+          { icon: "text", label: "Skip to the script", act: onSkip, disabled: busy },
+        ]}
+      />
+      {error && <Notice tone="error">{error}</Notice>}
+      {telling && (
+        <Formats
+          close={() => setTelling(false)}
+          onPick={(f) => {
+            setTelling(false);
+            ask(askFor(f));
+          }}
+        />
+      )}
+      <ActionBar>
+        <Chat {...talk} disabled={busy} ideas={["What is weak here?", "Make it more personal"]} />
+        <Button variant="primary" size="lg" disabled={busy} onClick={onNext}>
+          Pick a hook
+        </Button>
+      </ActionBar>
+    </div>
+  );
+}
+
+/** First lines to choose from, each with its first picture. */
+function Hooks({
+  error,
+  busy,
+  onMore,
+  onUse,
+  onWrite,
+  onBack,
+  ...talk
+}: TalkProps & { error: string; busy: boolean; onMore: () => void; onUse: (offer: Hook) => void; onWrite: (offer: Hook | null) => void; onBack: () => void }) {
+  const { project, update } = useStudio();
+  const { hooks, outline } = project.brief ?? {};
+  const offers = hooks?.offers ?? [];
+  const [own, setOwn] = useState("");
+  const written = project.shots.some((s) => s.line.trim());
+  useBackGuard(onBack);
+  const mine = own.trim();
+  const picked: Hook | undefined = mine ? { line: mine, why: "", seen: "result", see: "" } : offers.find((o) => o.line === hooks?.picked);
+  const pick = (line: string) => update((p) => (p.brief?.hooks ? { brief: { ...p.brief, hooks: { ...p.brief.hooks, picked: line } } } : {}));
+  return (
+    <div className="page">
+      <StepHead title="Pick a hook">The first line decides who stays. The script is built on it.</StepHead>
+      {busy && <Busy stop={talk.onStop} />}
+      <div role="group" aria-label="Hooks" className="grid gap-2">
+        {offers.map((o) => (
+          <button
+            key={o.line}
+            type="button"
+            disabled={busy}
+            aria-pressed={!mine && picked === o}
+            onClick={() => {
+              setOwn("");
+              pick(o.line);
+            }}
+            className="rounded-3xl border border-rule px-5 py-4 text-left aria-pressed:border-ink aria-pressed:bg-butter"
+          >
+            <span className="block text-lg leading-7 font-semibold wrap-anywhere">{o.line}</span>
+            {o.see && (
+              <span className="mt-1.5 flex gap-2 text-sm">
+                <Icon name="picture" size={16} className="mt-0.5 shrink-0" />
+                {o.see}
+              </span>
+            )}
+            {o.why && <span className="mt-1 block text-sm text-umber">{o.why}</span>}
+          </button>
+        ))}
+        <input aria-label="Your own first line" placeholder="Or write your own first line" maxLength={300} value={own} onChange={(e) => setOwn(e.target.value)} className="field rounded-3xl! px-5! py-4!" />
+      </div>
+      <Tools
+        label="Change the hooks"
+        className="mt-3"
+        tools={[
+          { icon: "flip", label: "Five others", act: onMore, disabled: busy },
+          !!outline && { icon: "spark", label: written ? "Write all of it again" : "Choose for me", act: () => onWrite(written ? (picked ?? null) : null), disabled: busy },
+        ]}
+      />
+      {error && <Notice tone="error">{error}</Notice>}
+      <ActionBar>
+        <Chat {...talk} disabled={busy} ideas={["Start with a question", "Shorter and sharper"]} />
+        <Button variant="primary" size="lg" disabled={busy || !picked} onClick={() => picked && (written ? onUse(picked) : onWrite(picked))}>
+          {written ? "Use this hook" : "Write the script"}
+        </Button>
+      </ActionBar>
+    </div>
+  );
+}
+
+/** Other shapes for the same material. */
+function Formats({ onPick, close }: { onPick: (f: Format) => void; close: () => void }) {
+  return (
+    <Dialog open title="Tell it another way" onClose={close}>
+      <ul className="grid">
+        {FORMATS.map((f) => (
+          <li key={f.id} className="border-b border-rule last:border-0">
+            <button type="button" className="w-full py-3 text-left" onClick={() => onPick(f)}>
+              <span className="block font-semibold">{f.name}</span>
+              <span className="mt-0.5 block text-sm text-soft">{f.what}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Dialog>
+  );
+}
+
+type Offer = AiResult<"openings">["openings"][number];
+
+/** Other last lines, to pick one from. */
+function Endings({ shots, onPick, close }: { shots: readonly Shot[]; onPick: (offer: Offer) => void; close: () => void }) {
   const { project } = useStudio();
   const { idea, tone, language: lang } = project;
-  const [offers, setOffers] = useState<AiResult<"openings">["openings"]>([]);
+  const [offers, setOffers] = useState<Offer[]>([]);
   const [error, setError] = useState("");
   const errorText = useErrorText();
   const [asked] = useState(() => ({
     task: "openings" as const,
-    part,
+    part: "ending" as const,
+    faceless: !!project.faceless,
     about: aboutOf(myProfile()),
     idea: idea.trim().slice(0, 4000),
     tone,
@@ -260,14 +426,14 @@ function Others({ part, shots, onPick, close }: { part: Part; shots: readonly Sh
     return () => control.abort();
   }, [asked, errorText]);
   return (
-    <Dialog open title={PARTS[part].title} onClose={close}>
+    <Dialog open title="Pick an ending" onClose={close}>
       {error ? (
         <Notice tone="error">{error}</Notice>
       ) : offers.length ? (
         <ul className="grid">
           {offers.map((o) => (
             <li key={o.line} className="border-b border-rule last:border-0">
-              <button type="button" className="w-full py-4 text-left" onClick={() => onPick(o.line.trim())}>
+              <button type="button" className="w-full py-4 text-left" onClick={() => onPick(o)}>
                 <span className="block text-lg leading-7 font-semibold wrap-anywhere">{o.line}</span>
                 <span className="mt-1 block text-sm text-soft">{o.why}</span>
               </button>
@@ -277,7 +443,7 @@ function Others({ part, shots, onPick, close }: { part: Part; shots: readonly Sh
       ) : (
         <p role="status" className="flex items-center gap-3 py-6">
           <span className="spinner" />
-          {PARTS[part].wait}
+          Trying a few ways to end…
         </p>
       )}
     </Dialog>
@@ -305,25 +471,59 @@ function Sources({ sources }: { sources: readonly Source[] }) {
   );
 }
 
+type Rewrite = "shorter" | "punchier" | "plainer";
+
+/** Everything that can be done to one line, under it. */
+function LineTools({ n, of, writes, busy, noting, onRewrite, onNote, onMove, onDelete }: {
+  n: number;
+  of: number;
+  writes: boolean;
+  busy: boolean;
+  noting: boolean;
+  onRewrite: (how: Rewrite) => void;
+  onNote: () => void;
+  onMove: (by: 1 | -1) => void;
+  onDelete: () => void;
+}) {
+  return (
+    <Tools
+      label={`Line ${n}`}
+      tight
+      className="mb-3"
+      tools={[
+        writes && { icon: "shorter", label: "Shorter", disabled: busy, act: () => onRewrite("shorter") },
+        writes && { icon: "bolt", label: "Punchier", disabled: busy, act: () => onRewrite("punchier") },
+        writes && { icon: "plain", label: "Plainer", disabled: busy, act: () => onRewrite("plainer") },
+        { icon: "note", label: "Note", on: noting, act: onNote },
+        n > 1 && { icon: "up", label: "Up", disabled: busy, act: () => onMove(-1) },
+        n < of && { icon: "down", label: "Down", disabled: busy, act: () => onMove(1) },
+        { icon: "trash", label: "Delete", danger: true, disabled: busy, act: onDelete },
+      ]}
+    />
+  );
+}
+
 /** The script, one line per shot. */
 function Lines({
   problem,
   revising,
-  onAsk,
-  onStop,
+  ask,
+  onHook,
+  onLanguage,
   onApprove,
   onFilm,
-  onIdea,
-}: {
+  ...talk
+}: TalkProps & {
   problem: string;
   revising: boolean;
-  onAsk: (ask: string) => Promise<boolean>;
-  onStop: () => void;
+  ask: (text: string) => void;
+  onHook: () => void;
+  onLanguage: (language: string) => void;
   onApprove: () => void;
   onFilm: () => void;
-  onIdea: () => void;
 }) {
-  const { project, ai, clips, update, removeClip } = useStudio();
+  const { project, ai, update, removeClip } = useStudio();
+  const rail = useRail();
   const { tone } = project;
   const [initial] = useState(() => prompts.map(() => newShot()));
   const shots = project.shots.length ? project.shots : initial;
@@ -338,8 +538,8 @@ function Lines({
   const [rewriting, setBusy] = useState(false);
   const busy = rewriting || revising;
   const [undos, setUndos] = useState<Record<string, Required<Pick<Shot, "line" | "sources">> & { result: string }>>({});
-  const [menu, setMenu] = useState(false);
-  const [other, setOther] = useState<Part>();
+  const [noting, setNoting] = useState(false);
+  const [open, setOpen] = useState<"ending" | "telling" | "language" | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const pendingFocus = useRef<{ id: string; pos: number } | null>(null);
@@ -416,19 +616,16 @@ function Lines({
   }
   const written = shots.filter((s) => s.line.trim());
   const approved = isApproved(shots);
-  /** The script before the last change that was asked for, and the lines that change touched. */
-  const [before, setBefore] = useState<Shot[] | null>(null);
-  const changed = (s: Shot) => !!before && !before.some((b) => b.line === s.line);
-  async function change(ask: string) {
-    const was = shots;
-    const done = await onAsk(ask);
-    if (done) setBefore(was);
-    return done;
-  }
+  /** The lines the last change touched. */
+  const { before } = talk.undo;
+  const same = (s: Shot) => !!before?.shots.some((b) => b.line === s.line);
+  // Marking every line of a new script would mark nothing.
+  const partly = shots.some(same);
+  const changed = (s: Shot) => partly && !same(s);
   function upload() {
     update({ shots: [newShot()], step: "shoot" });
   }
-  async function assist(how: "shorter" | "punchier" | "plainer") {
+  async function assist(how: Rewrite) {
     if (active.line.length > 600) {
       setError("Shorten this line to 600 characters before rewriting it.");
       return;
@@ -446,32 +643,41 @@ function Lines({
       if (controller.signal.aborted) return;
       setUndos((previous) => ({ ...previous, [active.id]: { line: active.line, sources: active.sources ?? [], result: line } }));
       edit(current, { line });
-      setMenu(false);
     } catch (e) {
       if (!controller.signal.aborted) setError(errorText(e));
     } finally {
       setBusy(false);
     }
   }
-  /** It goes in as a rewrite of the first or last line, so it can be undone the same way. */
-  function swapIn(part: Part, line: string) {
-    setOther(undefined);
-    const i = part === "opening" ? shots.findIndex((s) => s.line.trim()) : shots.findLastIndex((s) => s.line.trim());
-    const old = shots[i];
+  /** It goes in as a rewrite of the last line, so it can be undone the same way. */
+  function end(offer: Offer) {
+    setOpen(null);
+    const old = shots.findLast((s) => s.line.trim());
     if (!old) return;
+    const line = offer.line.trim();
     setUndos((previous) => ({ ...previous, [old.id]: { line: old.line, sources: old.sources ?? [], result: line } }));
-    // A figure taken from another line brings that line's source along.
-    const numbers = new Set(figures(line).split(" ").filter(Boolean));
-    const from = shots.flatMap((s) => (figures(s.line).split(" ").some((n) => numbers.has(n)) ? (s.sources ?? []) : []));
-    edit(i, { line, sources: from.filter((s, at) => from.findIndex((x) => x.url === s.url) === at).slice(0, 6) });
+    replace(reworded(shots, old.id, line));
   }
-  const stopAsking = () => {
-    request.current?.abort();
-    setError("");
-  };
+  const said = project.brief?.chat.findLast((m) => m.from === "app")?.text;
   return (
     <div className="page">
       <StepHead title={project.brief?.chat.length ? "Your script" : "Write it"} aside={total > 0 && `${Math.round(total)}s`} />
+      {ai && written.length > 0 && (
+        <Tools
+          label="Whole script"
+          className="mb-2"
+          tools={[
+            { icon: "bolt", label: "New hook", act: onHook, disabled: busy },
+            { icon: "flag", label: "New ending", act: () => setOpen("ending"), disabled: busy },
+            { icon: "swap", label: "Retell it", act: () => setOpen("telling"), disabled: busy },
+            { icon: "shorter", label: "Shorten it", act: () => ask("Make it shorter"), disabled: busy },
+            { icon: "book", label: "Add a fact", act: () => ask("Add a fact with a source"), disabled: busy },
+            { icon: "globe", label: SPOKEN_NAMES[project.language as Spoken] ?? "Language", act: () => setOpen("language"), disabled: busy },
+          ]}
+        />
+      )}
+      {revising && <Busy stop={talk.onStop} />}
+      {said && !rail && !revising && <p className="mb-2 text-sm text-soft">{said}</p>}
       <ol className="grid">
         {shots.map((s, i) => {
           const chosen = active.id === s.id;
@@ -523,21 +729,39 @@ function Lines({
                     }
                   }}
                 />
-                {chosen && (s.line.trim() || s.clipId) ? (
-                  <IconButton
-                    label={`Options for line ${i + 1}`}
-                    className="mt-2.5 -mr-3 text-soft"
-                    disabled={busy}
-                    onClick={() => setMenu(true)}
-                  >
-                    <Icon name="more" size={22} />
-                  </IconButton>
-                ) : (
-                  // Same width either way, so lines do not re-wrap when selected.
-                  <span className="w-8 shrink-0" />
-                )}
               </div>
               {!!s.sources?.length && <Sources sources={s.sources} />}
+              {chosen && (s.line.trim() || s.clipId) && (
+                <>
+                  <LineTools
+                    n={i + 1}
+                    of={shots.length}
+                    writes={ai && !!s.line.trim()}
+                    busy={busy}
+                    noting={noting}
+                    onRewrite={(how) => void assist(how)}
+                    onNote={() => setNoting(!noting)}
+                    onMove={(by) => move(i, by)}
+                    onDelete={() => remove(i)}
+                  />
+                  {noting && (
+                    <input
+                      aria-label={`Direction for line ${i + 1}`}
+                      placeholder="How to film it: close up, by the window"
+                      value={s.direction}
+                      maxLength={600}
+                      onChange={(e) => edit(i, { direction: e.target.value })}
+                      className="field mb-3"
+                    />
+                  )}
+                  {rewriting && (
+                    <p role="status" className="mb-3 text-sm text-soft">
+                      Rewriting line…
+                    </p>
+                  )}
+                  {error && <Notice tone="error">{error}</Notice>}
+                </>
+              )}
               {undo && s.line === undo.result && (
                 <Button
                   variant="quiet"
@@ -572,17 +796,9 @@ function Lines({
             Add line
           </Button>
         ) : (
-          <>
-            {ai && (
-              <Button variant="quiet" onClick={onIdea}>
-                <Icon name="spark" />
-                Start from an idea
-              </Button>
-            )}
-            <Button variant="quiet" onClick={upload}>
-              <Icon name="upload" />I have a video
-            </Button>
-          </>
+          <Button variant="quiet" onClick={upload}>
+            <Icon name="upload" />I have a video
+          </Button>
         )}
         {longLine && (
           <Button variant="quiet" disabled={busy} onClick={splitScript}>
@@ -605,22 +821,38 @@ function Lines({
           {problem}
         </Notice>
       )}
-      {before && !busy && (
-        <Button
-          variant="quiet"
-          className="mt-2 -ml-5 self-start"
-          onClick={() => {
-            // Footage of a line that was dropped may be gone from this device by now.
-            replace(before.map((s) => withoutLost(s, clips)));
-            setBefore(null);
-          }}
-        >
+      {talk.undo.undo && !busy && !rail && (
+        <Button className="mt-2 self-start" onClick={talk.undo.undo}>
+          <Icon name="flip" />
           Undo the last change
         </Button>
       )}
-      {ai && written.length > 0 && <Chat revising={revising} onAsk={change} onStop={onStop} onOther={setOther} />}
-      {other && <Others part={other} shots={shots} onPick={(line) => swapIn(other, line)} close={() => setOther(undefined)} />}
+      {open === "ending" && <Endings shots={shots} onPick={end} close={() => setOpen(null)} />}
+      {open === "telling" && (
+        <Formats
+          close={() => setOpen(null)}
+          onPick={(f) => {
+            setOpen(null);
+            ask(askFor(f));
+          }}
+        />
+      )}
+      <Dialog open={open === "language"} title="Language of the video" onClose={() => setOpen(null)}>
+        {SPOKEN.map((l) => (
+          <Row
+            key={l}
+            icon={l === project.language ? "check" : "globe"}
+            label={SPOKEN_NAMES[l]}
+            aria-pressed={l === project.language}
+            onClick={() => {
+              setOpen(null);
+              onLanguage(l);
+            }}
+          />
+        ))}
+      </Dialog>
       <ActionBar>
+        {ai && written.length > 0 && <Chat {...talk} disabled={busy} ideas={["What is weak here?", "Make it more personal"]} />}
         {ai && written.length > 0 && !approved ? (
           <Button variant="primary" size="lg" disabled={busy} onClick={onApprove}>
             Approve script
@@ -631,78 +863,6 @@ function Lines({
           </Button>
         )}
       </ActionBar>
-      <Dialog
-        open={menu}
-        title={`Line ${current + 1}`}
-        onClose={() => {
-          stopAsking();
-          setMenu(false);
-        }}
-      >
-        <label className="block text-sm text-soft">
-          Note for filming
-          <input
-            aria-label={`Direction for line ${current + 1}`}
-            placeholder="Close up, by the window"
-            value={active.direction}
-            onChange={(e) => edit(current, { direction: e.target.value })}
-            className="field mt-2"
-          />
-        </label>
-        {ai && active.line.trim() && (
-          <div role="group" aria-label="Rewrite this line" className="mt-4 flex gap-2 *:flex-1">
-            {(["shorter", "punchier", "plainer"] as const).map((h) => (
-              <Button key={h} className="px-2 capitalize" disabled={busy} onClick={() => assist(h)}>
-                {h}
-              </Button>
-            ))}
-          </div>
-        )}
-        {rewriting && (
-          <p role="status" className="mt-3 text-sm text-soft">
-            Rewriting line…
-          </p>
-        )}
-        {error && <Notice tone="error">{error}</Notice>}
-        <div className="mt-4">
-          {ai && active === written[0] && (
-            <Row
-              icon="spark"
-              label="Other openings"
-              disabled={busy}
-              onClick={() => {
-                setMenu(false);
-                setOther("opening");
-              }}
-            />
-          )}
-          {ai && written.length > 1 && active === written.at(-1) && (
-            <Row
-              icon="spark"
-              label="Other endings"
-              disabled={busy}
-              onClick={() => {
-                setMenu(false);
-                setOther("ending");
-              }}
-            />
-          )}
-          {current > 0 && <Row icon="up" label="Move up" disabled={busy} onClick={() => move(current, -1)} />}
-          {current < shots.length - 1 && (
-            <Row icon="down" label="Move down" disabled={busy} onClick={() => move(current, 1)} />
-          )}
-          <Row
-            icon="trash"
-            label="Delete line"
-            danger
-            disabled={busy}
-            onClick={() => {
-              setMenu(false);
-              remove(current);
-            }}
-          />
-        </div>
-      </Dialog>
     </div>
   );
 }

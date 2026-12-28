@@ -1,7 +1,9 @@
 import { normal } from "./captions";
+import { soundOf } from "./effects";
+import { openingOf } from "./hooks";
 import { clipSound } from "./listen";
 import { readAudio } from "./media";
-import { add, bed, effect, RATE } from "./synth";
+import { add, bed, RATE } from "./synth";
 import type { Segment, Timeline } from "./timeline";
 import { FPS, SAMPLE_RATE, type Clip, type Energy, type Music, type SoundKind } from "./types";
 
@@ -19,16 +21,22 @@ export interface Cue {
 export function cuesOf(timeline: Timeline): Cue[] {
   const cues: Cue[] = [];
   for (const s of timeline.segments) {
+    const heard = s.index === 0 ? openingOf(s.shot)?.sound : "";
+    if (heard) cues.push({ at: 0, kind: heard, gain: 0.5 });
     const begins = s.startFrame / FPS;
     const from = s.sound?.start ?? 0;
     const moves = s.shot.transition === "zoom" || s.shot.transition === "wipe";
-    if (s.index > 0 && (moves || (s.layout && s.fresh))) cues.push({ at: begins, kind: "whoosh", gain: 0.5 });
+    // A run of whips is a rhythm, not a row of events.
+    if (s.index > 0 && s.shot.transition === "whip") cues.push({ at: begins, kind: "whoosh", gain: 0.3 });
+    else if (s.index > 0 && (moves || (s.layout && s.fresh))) cues.push({ at: begins, kind: "whoosh", gain: 0.5 });
     if (!s.layout) continue;
     for (const { word, kind } of s.shot.art?.sounds.slice(0, 8) ?? []) {
       const wanted = normal(word);
       const said = wanted ? s.words.find((w) => normal(w.text) === wanted) : undefined;
       if (wanted && !said) continue;
       const at = begins + (said ? Math.max(0, said.start - from) : 0);
+      // One thing lands at the start, whoever asked for it.
+      if (heard && at < 0.4) continue;
       if (!cues.some((c) => c.kind === kind && Math.abs(c.at - at) < 0.12)) cues.push({ at, kind, gain: 0.55 });
     }
   }
@@ -194,7 +202,7 @@ export class Mix {
       }
     }
     for (const cue of this.cues) {
-      const { sound, lead } = effect(cue.kind);
+      const { sound, lead } = await soundOf(cue.kind);
       const at = cue.at - lead - s.startFrame / FPS;
       if (at * RATE < length && at * RATE + sound.length > 0) for (const side of sides) add(side, sound, at, cue.gain);
     }

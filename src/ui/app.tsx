@@ -8,6 +8,7 @@ import { CutStep } from "./cut";
 import { FinishStep } from "./finish";
 import { ShootStep } from "./shoot";
 import { WriteStep } from "./write";
+import { useRail } from "./chat";
 import { guardBack, Icon, IconButton, Notice } from "./kit";
 import { isWide, onWide, ReelsSheet, Sidebar } from "./reels";
 import { RewardsProvider, useRewards } from "./rewards";
@@ -25,7 +26,8 @@ export function App() {
 
 function Shell() {
   const { advance } = useRewards();
-  const { project, session, ready, saveState, setStep, timeline, update, importing, notice, dismissNotice } = useStudio();
+  const rail = useRail();
+  const { ai, project, session, ready, saveState, setStep, timeline, update, importing, notice, dismissNotice } = useStudio();
   const wins = project.wins ?? [];
   const { step, shots } = project;
   const [menu, setMenu] = useState(false);
@@ -104,7 +106,7 @@ function Shell() {
     advance(s);
   }
   return (
-    <div className={wide ? "grid grid-cols-[288px_minmax(0,1fr)]" : undefined}>
+    <div className={wide ? `grid ${rail && ai ? "grid-cols-[288px_minmax(0,1fr)_340px]" : "grid-cols-[288px_minmax(0,1fr)]"}` : undefined}>
     {wide && <Sidebar />}
     <div className="flex min-h-dvh flex-col">
       <header className="pt-[env(safe-area-inset-top)]">
@@ -185,6 +187,8 @@ function Shell() {
       </main>
       {menu && !wide && <ReelsSheet close={() => setMenu(false)} />}
     </div>
+    {/* Each step puts its conversation here. */}
+    {rail && ai && <aside id="chat-rail" className="sticky top-0 h-dvh border-l border-rule" />}
     </div>
   );
 }

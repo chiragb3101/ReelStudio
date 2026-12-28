@@ -29,6 +29,16 @@ const paths = {
   picture: "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM3 16l5-5 5 5 3-3 5 5M15.5 9h.01",
   music: "M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   person: "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 21a8 8 0 0 1 16 0",
+  chat: "M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 11h.01M12 11h.01M16 11h.01",
+  globe: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM3 12h18M12 3q8 9 0 18-8-9 0-18",
+  shorter: "M4 7h16M4 12h10M4 17h5",
+  bolt: "M13 3 5 14h6l-1 7 8-11h-6l1-7z",
+  plain: "M4 17 8 6l4 11M5.5 13h5M15 17v-6M15 14a3 3 0 1 1 6 0 3 3 0 0 1-6 0z",
+  note: "M5 4h14v11l-5 5H5zM19 15h-5v5M8 9h8M8 13h4",
+  book: "M12 6q-3-2-8-2v14q5 0 8 2 3-2 8-2V4q-5 0-8 2zM12 6v14",
+  flag: "M5 21V4q4-2 7 0t7 0v10q-4 2-7 0t-7 0",
+  swap: "M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4",
+  phone: "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 18h2",
   spark: "M12 3q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9z",
 };
 export type IconName = keyof typeof paths;
@@ -179,6 +189,38 @@ export function StepHead({ title, aside, children }: ContentProps & { title: str
         )}
       </div>
       {children && <p className="mt-2 text-soft">{children}</p>}
+    </div>
+  );
+}
+export interface Tool {
+  icon: IconName;
+  /** One or two words: it is written under the icon. */
+  label: string;
+  act: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  /** For something that is open or on. */
+  on?: boolean;
+}
+/** What can be done here, in sight: an icon and its name each. */
+export function Tools({ label, tools, tight = false, className = "" }: { label: string; tools: readonly (Tool | false | null)[]; /** All on one row of a phone. */ tight?: boolean; className?: string }) {
+  const shown = tools.filter((t): t is Tool => !!t);
+  if (!shown.length) return null;
+  return (
+    <div role="group" aria-label={label} className={`grid gap-1.5 ${tight ? "auto-cols-fr grid-flow-col" : shown.length === 6 ? "grid-cols-3 sm:grid-cols-6" : "grid-cols-[repeat(auto-fit,minmax(72px,1fr))]"} ${className}`}>
+      {shown.map((t) => (
+        <button
+          key={t.label}
+          type="button"
+          disabled={t.disabled}
+          aria-pressed={t.on}
+          onClick={t.act}
+          className={`tool ${tight ? "px-0! text-[11px]!" : ""} ${t.danger ? "text-rec" : ""}`}
+        >
+          <Icon name={t.icon} size={20} />
+          {t.label}
+        </button>
+      ))}
     </div>
   );
 }

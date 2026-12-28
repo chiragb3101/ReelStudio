@@ -1,4 +1,4 @@
-import type { Brief, Clip, MadeVoice, Project, Shot } from "./types";
+import type { Brief, Clip, Hook, MadeVoice, Project, Shot, Writing } from "./types";
 
 export function newId(): string {
   // randomUUID only exists on secure origins; a LAN address on a phone is not one.
@@ -39,6 +39,7 @@ export function copyReel(p: Project, footage: Iterable<Clip>): { project: Projec
       ...s,
       clipId: moved(s.clipId),
       picture: moved(s.picture),
+      ...(s.art?.photos ? { art: { ...s.art, photos: s.art.photos.flatMap((p) => { const clipId = moved(p.clipId); return clipId ? { ...p, clipId } : []; }) } } : {}),
       voice: s.voice && voice ? { ...s.voice, clipId: voice } : null,
     };
   });
@@ -52,7 +53,7 @@ export function mediaOf(p: Pick<Project, "shots" | "brief" | "music">): string[]
   return [
     p.music?.clipId,
     ...(p.music?.tracks ?? []),
-    ...p.shots.flatMap((s) => [s.clipId, s.voice?.clipId, s.picture]),
+    ...p.shots.flatMap((s) => [s.clipId, s.voice?.clipId, s.picture, ...(s.art?.photos?.map((a) => a.clipId) ?? [])]),
     ...(p.brief?.assets.map((a) => a.clipId) ?? []),
   ].filter((id) => !!id) as string[];
 }
@@ -63,6 +64,7 @@ export function withoutLost(s: Shot, there: { has: (id: string) => boolean }): S
   if (s.clipId && !there.has(s.clipId)) Object.assign(next, { clipId: null, trimStart: 0, trimEnd: 0, captions: null });
   if (s.voice && !there.has(s.voice.clipId)) next.voice = null;
   if (s.picture && !there.has(s.picture)) next.picture = null;
+  if (s.art?.photos?.some((p) => !there.has(p.clipId))) next.art = { ...s.art, photos: s.art.photos.filter((p) => there.has(p.clipId)) };
   return next;
 }
 
@@ -99,12 +101,46 @@ export function isApproved(shots: readonly Shot[]): boolean {
 
 export const newBrief = (): Brief => ({ about: "", questions: [], assets: [], at: 0, chat: [] });
 
+/** Where Write opens. Reels from before there was an outline have only their questions and their script. */
+export function writingAt(p: Pick<Project, "brief" | "shots">): Writing {
+  const { brief } = p;
+  const asked = !!brief && brief.questions.length + brief.assets.length > 0;
+  const view = brief?.view;
+  const there = { idea: true, questions: asked, outline: !!brief?.outline, hook: !!brief?.outline || p.shots.length > 0, script: true };
+  if (view && there[view]) return view;
+  if (p.shots.length) return "script";
+  return asked && brief.at >= 0 ? "questions" : "idea";
+}
+
+/** What hooks are written for. When it changes, those on offer no longer fit. */
+export const hooksFor = (p: Pick<Project, "language" | "faceless" | "brief">) =>
+  JSON.stringify([p.language, !!p.faceless, p.brief?.outline?.beats.map((b) => [b.what, b.answer])]);
+
+/** Both sides of one exchange in the chat. */
+export const talked = (brief: Brief | undefined, ask: string, reply: string): Brief => ({
+  ...(brief ?? newBrief()),
+  chat: [...(brief?.chat ?? []), ...(ask ? [{ from: "you" as const, text: ask }] : []), { from: "app" as const, text: reply }].slice(-60),
+});
+
+/** Another wording in place of one line. A figure taken from another line brings that line's source along. */
+export function reworded(shots: readonly Shot[], id: string, text: string): Shot[] {
+  const line = text.trim();
+  const numbers = new Set(figures(line).split(" ").filter(Boolean));
+  const from = shots.flatMap((s) => (figures(s.line).split(" ").some((n) => numbers.has(n)) ? (s.sources ?? []) : []));
+  const sources = from.filter((s, at) => from.findIndex((x) => x.url === s.url) === at).slice(0, 6);
+  return shots.map((s) => (s.id === id ? { ...s, line, sources } : s));
+}
+
+/** The first picture of a hook belongs to its line. */
+export const opens = (hook: Pick<Hook, "line" | "seen" | "see">): Pick<Shot, "opening"> =>
+  hook.see.trim() ? { opening: { line: hook.line.trim(), seen: hook.seen, see: hook.see.trim().slice(0, 300), sound: "" } } : {};
+
 export const plainWords = (title: string) => ({ kind: "words" as const, title, items: [], prefix: "", suffix: "" });
 
 const spoken = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** How much of the shorter line is in the other one, from 0 to 1. */
-function alike(a: string, b: string): number {
+export function alike(a: string, b: string): number {
   const [one, two] = [new Set(spoken(a)), new Set(spoken(b))];
   return [...one].filter((w) => two.has(w)).length / Math.max(1, Math.min(one.size, two.size));
 }
@@ -191,6 +227,17 @@ export function postText(p: Project): string {
     .filter(Boolean)
     .join("\n\n");
 }
+
+/** Who took the photographs in this reel, where their licence asks for it. Belongs under the reel, whatever else is there. */
+export function photoCredits(p: Project): string {
+  const names = [...new Set(p.shots.flatMap((s) => s.art?.photos?.flatMap((a) => a.credit ?? []) ?? []))];
+  if (!names.length) return "";
+  const versions = [...new Set(names.flatMap((n) => /CC BY (\d\.\d)/.exec(n)?.[1] ?? []))];
+  return `Photos, cropped, from Wikimedia Commons: ${names.join(", ")}. ${versions.map((v) => `creativecommons.org/licenses/by/${v}`).join(" ")}`;
+}
+
+/** What goes under the reel: the person's text, then the credits their photographs need. */
+export const wholePost = (p: Project) => [postText(p).trim(), photoCredits(p)].filter(Boolean).join("\n\n");
 
 const WORDS_PER_SECOND = 2.6;
 

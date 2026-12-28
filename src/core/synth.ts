@@ -1,4 +1,11 @@
-import type { Energy, Mood, SoundKind } from "./types";
+import type { COMPOSED, Energy, Mood } from "./types";
+
+export type Composed = (typeof COMPOSED)[number];
+export interface Effect {
+  sound: Float32Array;
+  /** How long before its moment it starts, in seconds. */
+  lead: number;
+}
 
 /**
  * Music and effects made from nothing, so every reel can have some without a key, a download or a licence.
@@ -158,8 +165,7 @@ export function bed(mood: Mood, bpm: number, seconds: number, energy: (t: number
 
 const mix = (a: Float32Array, b: Float32Array) => a.map((v, i) => v + (b[i] ?? 0));
 
-const effects: Record<SoundKind, () => { sound: Float32Array; lead: number }> = {
-  /** `lead` is how long before its moment it starts. */
+const effects: Record<Composed, () => Effect> = {
   whoosh: () => {
     const n = noise(RATE * 0.42, 21);
     const [deep, air] = [high(low(n, 1400), 300), high(n, 2500)];
@@ -172,14 +178,26 @@ const effects: Record<SoundKind, () => { sound: Float32Array; lead: number }> = 
   },
   ding: () => ({ sound: make(1.2, (t) => (Math.sin(TAU * 1175 * t) + 0.6 * Math.sin(TAU * 1760 * t) + 0.35 * Math.sin(TAU * 2350 * t)) * Math.exp(-t / 0.28) * 0.26), lead: 0 }),
   tick: () => ({ sound: make(0.03, (t) => Math.sin(TAU * 2200 * t) * Math.exp(-t / 0.006) * 0.5), lead: 0 }),
+  /** A sheet laid on a table: a rustle, and the flat of it landing. */
+  paper: () => {
+    const n = noise(RATE * 0.26, 31);
+    const rough = low(noise(RATE * 0.26, 47), 60);
+    const [sheet, table] = [high(low(n, 6500), 1500), low(n, 420)];
+    return { sound: make(0.26, (t, i) => sheet[i] * (0.5 + 9 * Math.abs(rough[i])) * Math.min(1, t / 0.02) * Math.exp(-t / 0.075) * 0.8 + table[i] * Math.exp(-(((t - 0.09) / 0.018) ** 2)) * 1.5), lead: 0.07 };
+  },
+  /** A camera: two dry clicks. */
+  shutter: () => {
+    const n = high(noise(RATE * 0.14, 37), 1700);
+    return { sound: make(0.14, (t, i) => n[i] * (Math.exp(-t / 0.008) + (t > 0.07 ? Math.exp(-(t - 0.07) / 0.012) * 0.8 : 0)) * 0.55), lead: 0 };
+  },
   riser: () => {
     const n = noise(RATE, 17);
     const air = high(n, 1800);
     return { sound: make(1, (t, i) => (air[i] * 0.35 + Math.sin(TAU * (180 * t + 260 * t * t)) * 0.16) * t ** 2 * Math.min(1, (1 - t) / 0.02)), lead: 1 };
   },
 };
-const made = new Map<SoundKind, { sound: Float32Array; lead: number }>();
-export function effect(kind: SoundKind) {
+const made = new Map<Composed, Effect>();
+export function effect(kind: Composed): Effect {
   let e = made.get(kind);
   if (!e) made.set(kind, (e = effects[kind]()));
   return e;
