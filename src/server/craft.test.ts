@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { faultsOf } from "./craft";
+import { OPENINGS } from "./openings";
 
 describe("faultsOf", () => {
   it("leaves a clean draft alone", () => {
@@ -12,6 +13,11 @@ describe("faultsOf", () => {
     expect(faults).toContain('Line 1 says "here\'s the thing"');
     expect(faults).toContain('Line 2 uses "it\'s not this');
     expect(faults).toContain("Lines 3 to 5 are three fragments");
+  });
+  it("does not let an opening be somebody else's", () => {
+    const real = OPENINGS.find((o) => o.way === "likeness")?.line ?? "";
+    expect(faultsOf([real, "It really is that small."]).join("\n")).toContain("somebody else's");
+    expect(faultsOf(["If your street kept one jar, nobody would fear a flood.", "It is that small."])).toEqual([]);
   });
   it("hears lines that all sound the same", () => {
     const same = faultsOf(["We make the plan on Monday morning.", "We take the list to the kitchen.", "We cross three things off the page.", "We hang the page on the fridge.", "We look at it again on Friday."]).join("\n");

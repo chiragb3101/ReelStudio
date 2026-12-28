@@ -1,5 +1,6 @@
 import { normal } from "./captions";
 import { soundOf } from "./effects";
+import { openingOf } from "./hooks";
 import { clipSound } from "./listen";
 import { readAudio } from "./media";
 import { add, bed, RATE } from "./synth";
@@ -20,6 +21,8 @@ export interface Cue {
 export function cuesOf(timeline: Timeline): Cue[] {
   const cues: Cue[] = [];
   for (const s of timeline.segments) {
+    const heard = s.index === 0 ? openingOf(s.shot)?.sound : "";
+    if (heard) cues.push({ at: 0, kind: heard, gain: 0.5 });
     const begins = s.startFrame / FPS;
     const from = s.sound?.start ?? 0;
     const moves = s.shot.transition === "zoom" || s.shot.transition === "wipe";
@@ -32,6 +35,8 @@ export function cuesOf(timeline: Timeline): Cue[] {
       const said = wanted ? s.words.find((w) => normal(w.text) === wanted) : undefined;
       if (wanted && !said) continue;
       const at = begins + (said ? Math.max(0, said.start - from) : 0);
+      // One thing lands at the start, whoever asked for it.
+      if (heard && at < 0.4) continue;
       if (!cues.some((c) => c.kind === kind && Math.abs(c.at - at) < 0.12)) cues.push({ at, kind, gain: 0.55 });
     }
   }

@@ -14,6 +14,7 @@ ReelStudio helps a person make a reel in minutes, with them in it: questions and
 - Nothing is planned or made before the script is approved; a line changed afterwards needs approving again (`planned` on `Shot`). Never replace what the person filmed, said or added.
 - After approval the person chooses once per reel (`src/ui/setup.tsx`, kept in `Project.setup`): layout, animation style, character, sound. What they chose beats what the plan says (`fitRecipe` in `src/core/setup.ts`). "Choose for me" must always be there.
 - Opening, middle and ending are skills in `src/server/craft.ts`. A first draft is two calls: a draft, then an editor who gets `faultsOf`. If the second fails, the draft stands.
+- How a reel begins is in `src/core/hooks.ts`: said, heard, seen. The opening somebody picked (`Shot.opening`) belongs to its line; ask `openingOf`. The plan may add a sound to it, never change its picture. Lines in `src/server/openings.ts` are other people's: each has its link, and none may end up in a script.
 - Coaching ends: past `MAX_TAKES` a usable take is kept, and one take is never scored twice (`Shot.coached`).
 - `src/core/framing.ts` repeats how `src/core/draw.ts` crops a take for each layout. Change them together.
 - A phone's takes go device to device (`src/core/pair.ts`); the server only holds the offer and one answer. The code stays in the address after `#`.

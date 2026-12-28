@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { drawnAs } from "@/core/hooks";
 import type { SceneRequest } from "@/core/ai-contract";
 import { ICONS } from "./icons";
 import { MOTIONS } from "@/core/types";
@@ -42,5 +43,12 @@ describe("the scene prompt", () => {
     const some = whole(asked({ photos: [{ name: "photo1", what: "chess pawn", cut: true, person: false }], sheet: "data:image/jpeg;base64,AA" }));
     expect(some).toContain("photo1 (chess pawn, cut out of its background)");
     expect(some).toContain("sheet");
+  });
+});
+
+describe("the first picture that was chosen", () => {
+  it("is built by the first scene and no other", () => {
+    expect(whole(asked({ first: true, seen: "uncover" }))).toContain(drawnAs("uncover"));
+    expect(whole(asked({ first: false, seen: "uncover" }))).not.toContain(drawnAs("uncover"));
   });
 });

@@ -114,7 +114,7 @@ async function standIn(
         if (body.part === "ending") return answer({ openings: [{ line: "Send this to whoever plans in their head.", why: "Names one person" }] });
         return answer({
           openings: [
-            { line: "By Tuesday my week was already gone.", why: "Drops into the moment" },
+            { line: "By Tuesday my week was already gone.", why: "Drops into the moment", seen: "evidence", see: "A planner with Tuesday torn out" },
             { line: "You are 40 percent wrong about your day.", why: "Speaks to the viewer" },
           ],
         });
@@ -548,6 +548,7 @@ test("the person picks how the reel opens, and can change their mind", async ({ 
   const first = page.getByRole("textbox", { name: "Line 1", exact: true });
   await page.getByRole("button", { name: "Other openings" }).click();
   const sheet = page.getByRole("dialog", { name: "Pick an opening" });
+  await expect(sheet.getByText("On screen: A planner with Tuesday torn out")).toBeVisible();
   await sheet.getByRole("button", { name: /40 percent wrong/ }).click();
   await expect(sheet).toHaveCount(0);
   await expect(first).toHaveValue("You are 40 percent wrong about your day.");
@@ -752,6 +753,15 @@ test("someone without a camera can read their own lines", async ({ page }) => {
   await sayIt(page);
   await expect(page.getByRole("button", { name: /^Shot 1, ready/ })).toBeVisible();
   expect(asked.filter((a) => a.task === "voice")).toHaveLength(1);
+});
+
+test("the first picture they picked with an opening is the one that is planned", async ({ page }) => {
+  const asked = await standIn(page);
+  await draft(page);
+  await page.getByRole("button", { name: "Other openings" }).click();
+  await page.getByRole("dialog", { name: "Pick an opening" }).getByRole("button", { name: /^By Tuesday/ }).click();
+  await approve(page);
+  expect(asked.find((a) => a.task === "plan")).toMatchObject({ opening: { seen: "evidence", see: "A planner with Tuesday torn out" } });
 });
 
 test("the person picks how the reel ends", async ({ page }) => {

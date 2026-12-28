@@ -1,3 +1,5 @@
+import type { Opening } from "./hooks";
+
 export const TONES = ["direct", "story", "teach", "provoke", "chatty", "rally"] as const;
 export type Tone = (typeof TONES)[number];
 
@@ -238,6 +240,8 @@ export interface Shot {
   visual?: string;
   /** Photographs the director wants in it. */
   photos?: PhotoWish[];
+  /** How the reel begins. Only the first shot has one. */
+  opening?: Opening;
   art?: Art | null;
   /** How big the music is here. stop leaves the voice alone for a moment. */
   energy?: Energy;

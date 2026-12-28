@@ -263,16 +263,19 @@ const PARTS: Record<Part, { title: string; wait: string }> = {
   ending: { title: "Pick an ending", wait: "Trying a few ways to end…" },
 };
 
+type Offer = AiResult<"openings">["openings"][number];
+
 /** Different ways to begin or end, to pick one from. */
-function Others({ part, shots, onPick, close }: { part: Part; shots: readonly Shot[]; onPick: (line: string) => void; close: () => void }) {
+function Others({ part, shots, onPick, close }: { part: Part; shots: readonly Shot[]; onPick: (offer: Offer) => void; close: () => void }) {
   const { project } = useStudio();
   const { idea, tone, language: lang } = project;
-  const [offers, setOffers] = useState<AiResult<"openings">["openings"]>([]);
+  const [offers, setOffers] = useState<Offer[]>([]);
   const [error, setError] = useState("");
   const errorText = useErrorText();
   const [asked] = useState(() => ({
     task: "openings" as const,
     part,
+    faceless: !!project.faceless,
     about: aboutOf(myProfile()),
     idea: idea.trim().slice(0, 4000),
     tone,
@@ -299,8 +302,9 @@ function Others({ part, shots, onPick, close }: { part: Part; shots: readonly Sh
         <ul className="grid">
           {offers.map((o) => (
             <li key={o.line} className="border-b border-rule last:border-0">
-              <button type="button" className="w-full py-4 text-left" onClick={() => onPick(o.line.trim())}>
+              <button type="button" className="w-full py-4 text-left" onClick={() => onPick(o)}>
                 <span className="block text-lg leading-7 font-semibold wrap-anywhere">{o.line}</span>
+                {part === "opening" && o.see && <span className="mt-1 block text-sm wrap-anywhere">On screen: {o.see}</span>}
                 <span className="mt-1 block text-sm text-soft">{o.why}</span>
               </button>
             </li>
@@ -486,7 +490,8 @@ function Lines({
     }
   }
   /** It goes in as a rewrite of the first or last line, so it can be undone the same way. */
-  function swapIn(part: Part, line: string) {
+  function swapIn(part: Part, offer: Offer) {
+    const line = offer.line.trim();
     setOther(undefined);
     const i = part === "opening" ? shots.findIndex((s) => s.line.trim()) : shots.findLastIndex((s) => s.line.trim());
     const old = shots[i];
@@ -495,7 +500,11 @@ function Lines({
     // A figure taken from another line brings that line's source along.
     const numbers = new Set(figures(line).split(" ").filter(Boolean));
     const from = shots.flatMap((s) => (figures(s.line).split(" ").some((n) => numbers.has(n)) ? (s.sources ?? []) : []));
-    edit(i, { line, sources: from.filter((s, at) => from.findIndex((x) => x.url === s.url) === at).slice(0, 6) });
+    edit(i, {
+      line,
+      sources: from.filter((s, at) => from.findIndex((x) => x.url === s.url) === at).slice(0, 6),
+      ...(part === "opening" && offer.see ? { opening: { line, seen: offer.seen, see: offer.see.trim().slice(0, 300), sound: "" } } : {}),
+    });
   }
   const stopAsking = () => {
     request.current?.abort();

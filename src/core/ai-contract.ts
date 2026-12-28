@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SEEN_IDS } from "./hooks";
 import { ANGLES, ENERGIES, GRAPHICS, HAIRS, LAYOUTS, LETTERINGS, MOODS, MOST_PHOTOS, MOTIONS, RECIPES, ROLES, SOUNDS, TONES, TRANSITIONS, VOICES } from "./types";
 
 const line = z.string().trim().min(1).max(600);
@@ -45,6 +46,8 @@ const scene = z.object({
   /** The pages its facts come from. */
   sources: z.array(z.object({ title: z.string().max(140), site: z.string().max(120) })).max(6).default([]),
   first: z.boolean(),
+  /** What its first frame shows, for the first shot. */
+  seen: z.enum(SEEN_IDS).optional(),
   last: z.boolean(),
   /** The scene as it is now, when it is to be changed. */
   now: z.string().max(24_000),
@@ -93,6 +96,8 @@ export const aiRequest = z.discriminatedUnion("task", [
   z.object({
     task: z.literal("plan"), idea, tone, lang, faceless: z.boolean().default(false), script: z.array(line).min(1).max(20), assets,
     recipe: z.enum(RECIPES).default("mix"), motion: z.enum(MOTIONS).default("auto"), hero: hero.nullable().default(null),
+    /** The opening they picked together with its line. */
+    opening: z.object({ seen: z.enum(SEEN_IDS), see: z.string().max(300) }).nullable().default(null),
   }),
   /** Characters the animations could follow. */
   z.object({ task: z.literal("heroes"), idea, tone, lang, script: z.array(line).min(1).max(20) }),
@@ -136,7 +141,7 @@ export const aiRequest = z.discriminatedUnion("task", [
     lang,
   }),
   /** Other ways to begin or to end, for the person to choose from. */
-  z.object({ task: z.literal("openings"), part: z.enum(["opening", "ending"]).default("opening"), idea, tone, lang, about, script: z.array(line).min(1).max(20) }),
+  z.object({ task: z.literal("openings"), part: z.enum(["opening", "ending"]).default("opening"), faceless: z.boolean().default(false), idea, tone, lang, about, script: z.array(line).min(1).max(20) }),
   z.object({ task: z.literal("post"), script: z.array(z.string().max(600)).min(1).max(20), tone, lang, about }),
   z.object({ task: z.literal("voice"), line, by: z.enum(VOICES), lang }),
   /** Only reads in a voice this server copied: `sig` proves it. */
@@ -171,6 +176,8 @@ const plan = z.object({
   look: z.object({ motif: z.string(), bg: z.string(), alt: z.string(), ink: z.string(), pop: z.string(), lettering: z.enum(LETTERINGS), style: z.enum(MOTIONS).default("auto") }),
   music: z.object({ mood: z.enum(MOODS), prompt: z.string() }),
   accent: z.enum(ACCENT_NAMES),
+  /** How the first shot begins. */
+  opening: z.object({ seen: z.enum(SEEN_IDS), see: z.string(), sound: z.enum(["", ...SOUNDS]) }).default({ seen: "result", see: "", sound: "" }),
   shots: z.array(planned).min(1).max(20),
   post: z.string(),
 });
@@ -201,7 +208,7 @@ export const written = {
     heroes: z.array(z.object({ name: z.string(), note: z.string(), hair: z.enum(HAIRS), skin: z.number(), top: z.string(), hairColor: z.string(), glasses: z.boolean(), beard: z.boolean() })).min(1),
   }),
   rewrite: z.object({ line: z.string().min(1) }),
-  openings: z.object({ openings: z.array(z.object({ line: z.string().min(1), why: z.string() })).min(1) }),
+  openings: z.object({ openings: z.array(z.object({ line: z.string().min(1), why: z.string(), seen: z.enum(SEEN_IDS).default("result"), see: z.string().default("") })).min(1) }),
   post: z.object({ text: z.string().min(1) }),
   scene: z.object({
     /** The whole scene, or empty when `edits` say enough or nothing needs changing. */

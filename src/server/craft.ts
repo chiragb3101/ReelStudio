@@ -1,5 +1,7 @@
 import { FORMATS } from "@/core/formats";
-import { countWords } from "@/core/project";
+import { HEARD, SAID } from "@/core/hooks";
+import { alike, countWords } from "@/core/project";
+import { OPENINGS } from "./openings";
 
 /*
  * What the script writer knows. Three skills, each used where it is needed: how a video opens, how it ends,
@@ -16,17 +18,15 @@ Stay where the viewers live. For viewers in India amounts are in rupees, lakh an
 
 export const OPENING = `HOW IT OPENS. The first line decides whether a stranger stays. It is said within four seconds: at most 12 words, the subject clear in the first five.
 Find it in the material, do not invent it and hope the rest fits. Look for the most surprising result, the highest cost, the oddest exact detail, the sharpest opinion, or the moment everybody recognises. That is the raw material. Then open a gap only the next line can close.
+How much to give away: what is wrong, what it costs somebody, and enough of the result to believe in it. What stays back is how. Holding back the subject is only vague; giving away the how leaves nothing to stay for.
 Ways to open, by what they do to a viewer:
-- gap: say what happened, hold back why. "My best week at work started with deleting my calendar."
-- against: a belief the person really holds and can defend. "Your to-do list is the reason you are late."
-- cost: what it took or lost, plainly. "This spreadsheet cost me my sister's birthday."
-- detail: one thing so exact it must be true. "At 11:40 every night I rewrote the same list."
-- scene: in the middle of something, no run-up. "I am hiding in the office toilet with my laptop."
-- mistake: what they got wrong, before what they learned. "I built the wrong app for five months."
-- change: two states far apart, believable. "Mondays used to take me until Wednesday."
-- viewer: who exactly this is for, by something they do and not by a job title. "If you plan your week on Sunday and drop it by Tuesday, watch."
-- proof: the finished thing or the result first, how later. "This is my whole week, on one screen."
+${SAID.map((w) => `- ${w.id}: ${w.how}`).join("\n")}
 The examples show the mechanism. Never reuse their wording or facts.
+No way is better than another: in 35,000 measured openings no kind of wording did clearly better than the rest. What is said has to be worth hearing, so choose the way that lets the best thing in the material come first, not the way that sounds most like a hook.
+Real first lines that many people saw, for the plainness of the language and how soon the subject comes. Not all are good, and none may be copied:
+${OPENINGS.map((o) => `- ${o.way}: "${o.line}"`).join("\n")}
+How it is heard:
+${HEARD.map((h) => `- ${h.id}: ${h.how}`).join("\n")}
 Two tests a line must pass, or it is not an opening. Pull: read alone by a stranger, do they need the next line? Truth: does the video really deliver it?
 It fails when it: warms up, greets, announces the video, asks a yes or no question, answers itself, teases without a subject ("this changed everything"), addresses everybody, claims more than the material, or would fit any other video on this subject. It does not begin with "I" unless a scene, a mistake or a detail follows at once.`;
 
@@ -47,8 +47,9 @@ export const MIDDLE = `HOW IT HOLDS.
 - One idea, carried by two points at most. Leave out what is merely also true.
 - A shape: opening, then what is at stake or in the way, then what changed it, then the payoff, then the ending. The payoff comes late, never in line two.
 - Between every two lines you can say "but" or "so". Where only "and then" fits, a line is missing or one is too many.
+- A stranger asks early why they should believe this. Line two or three answers with the thing itself, a paper, an amount, the place, what the person did, only as the material has it and never with a title or "trust me".
 - About halfway something shifts: a snag, a reversal, a cost, a doubt. Attention is lost where everything goes well.
-- Every line earns the next one, by raising a small question or answering the last one in a way that raises another.
+- Every line earns the next one, by raising a small question or answering the last one in a way that raises another. Once, around the middle, open a second gap out of the material: an exception, the step that went wrong, the case it does not fit. The next line or two must close it, and it is a fact, never an announcement that something good is coming.
 - Each line is one shot and gives it something to see: a thing, a place, a person doing something, an amount. Cut lines that only comment.
 - Speech, not writing. Contractions, plain verbs, one thought to a line, the word that matters last. Vary the length: a long line, then one of three to six words. Never three fragments in a row. The one exception, once in a video: a run of three or four short whole sentences built the same way, for a list that grows.
 - Say it the way this person would to a friend across a table. If a line would look good on a poster, it is wrong.`;
@@ -61,7 +62,7 @@ export const STALE = [
   "plot twist", "and honestly", "and that's when it hit me", "it hit me", "little did i know", "stop scrolling", "wait for it", "trust me", "follow for more", "link in bio", "smash that",
   "like and subscribe", "let me know in the comments", "drop a comment", "hope this helps", "thanks for watching", "the best part", "but here's",
   "tapestry", "testament to", "elevate your", "harness the", "navigate the", "ever-evolving", "fast-paced world", "transform your", "next level", "take control of", "the key is", "simple but powerful",
-  "here's how", "here's why", "sound familiar", "what if i told you", "we've all been there", "it's that simple", "that's the power of", "ready to", "say goodbye to", "and the result",
+  "here's how", "here's why", "gets interesting", "wait until you see", "one worth stealing", "sound familiar", "what if i told you", "we've all been there", "it's that simple", "that's the power of", "ready to", "say goodbye to", "and the result",
 ];
 
 /** What can be measured in a draft without a model. Handed to the editor, who decides what to do about it. */
@@ -72,6 +73,8 @@ export function faultsOf(lines: readonly string[]): string[] {
   if (!lines.length) return found;
   if (counts[0] > 13) found.push(`Line 1 has ${counts[0]} words; an opening has at most 12.`);
   if (counts.length > 1 && counts[counts.length - 1] > 16) found.push(`Line ${counts.length} has ${counts[counts.length - 1]} words; an ending has at most 14.`);
+  const copied = OPENINGS.find((o) => Math.abs(countWords(o.line) - counts[0]) < 4 && alike(o.line, lines[0]) > 0.75);
+  if (copied) found.push(`Line 1 is somebody else's: "${copied.line}" Write your own.`);
   counts.forEach((n, i) => {
     if (n > 20 && i > 0) found.push(`Line ${i + 1} has ${n} words and cannot be said in one breath.`);
   });

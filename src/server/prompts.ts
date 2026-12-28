@@ -2,6 +2,7 @@ import { z } from "zod";
 import { written, type AiRequest, type WritingTask } from "@/core/ai-contract";
 import { heroOptions } from "@/core/setup";
 import type { Hero, Motion, Recipe, Source, Tone } from "@/core/types";
+import { firstPictures } from "@/core/hooks";
 import { ENDING, LAUNCH, MIDDLE, OPENING, TELLING } from "./craft";
 import { EDITING, STYLES } from "./styles";
 
@@ -63,14 +64,13 @@ For each shot also:
   full: only the person. For one honest or emotional line, at most a third of the camera shots.
   Vary them with the story; the same layout may stay for two shots in a row when they belong together.
 - visual: what the animation shows, for the motion designer who writes it as code, in 25 to 60 words. Say what is on screen at the first moment, what happens on which spoken word, and how it ends. A small story with objects, not words on a background: recreated phone screens, things that stack, break, race, get crossed out, characters who react. For an asset shot: how the person's picture comes in and what gets pointed at. When the speaker is filmed anywhere in this reel, never have them drawn too: show objects, screens, hands and other people instead. When the same picture of theirs comes back, move in on another part of it. For layout full with a person: "".
-- photos: 0 to 2 real photographs for the visual, when its style uses them; up to 3, one for each thing the line names, in news and essay. They come from a public archive of free pictures: things, animals, tools, vehicles, buildings, company headquarters, cities, streets, nature, machines, food, events and old scenes are in it. Logos, apps, screens, charts and ideas are not. find: the thing itself as an archive would name it, in 1 to 3 plain English words whatever the language of the video, such as "chess piece", "typewriter", "steam locomotive". The last word is the noun. cut: true for one object that should stand free of its background, false for a place or a scene. person: true only when it is a real public figure whom the line itself names; find is then their name, cut is false, and visual shows the photograph plainly, with nothing done to it and nothing about them that the line does not say. Never anybody else's name. visual says what each is doing there, and must still work if one is not found. [] for layout full with a person, and when lettering or screens say it better.
+- photos: 0 to 2 real photographs for the visual, when its style uses them; up to 3, one for each thing the line names, in news and essay. They come from a public archive of free pictures: things, animals, tools, vehicles, buildings, company headquarters, cities, streets, nature, machines, food, events and old scenes are in it. Logos, apps, screens, charts and ideas are not. find: the thing itself as an archive would name it, in 1 to 3 plain English words whatever the language of the video, such as "chess piece", "typewriter", "steam locomotive". The last word is the noun. A thing that looks different from country to country, such as a train, shop, street, uniform or banknote, starts with the country the line is about: "Indian railway platform". cut: true for one object that should stand free of its background, false for a place or a scene. person: true only when it is a real public figure whom the line itself names; find is then their name, cut is false, and visual shows the photograph plainly, with nothing done to it and nothing about them that the line does not say. Never anybody else's name. visual says what each is doing there, and must still work if one is not found. [] for layout full with a person, and when lettering or screens say it better.
 - energy: how big the music is: low, mid, high, or stop (silence under one line that must land, at most once).`;
 
 const PLAN = `The script is approved. Plan how the person films it alone with a phone, and how it is edited. Return exactly one entry per numbered line, in order.
 For each shot decide:
 - role: camera (the person films it), asset (something of theirs fills the screen while they talk, such as a screenshot or a screen recording) or graphic (a full-screen motion graphic). At least half of the shots are camera, including the first and the last, because people follow a person. Use asset where the line talks about a thing that can be shown. Use graphic for a figure, a comparison or a list.
 - angle: the camera angle. close: face fills the frame. waist: waist up. full: whole body. side: filmed from the side. shoulder: from behind, over the shoulder at what they do. above: straight down at hands or a table. detail: one object very near. walk: selfie while walking. Give neighbouring camera shots different angles, so the cuts look intended. For other roles return close.
-- The first shot decides who stays. Its direction starts in the middle of an action or with the thing itself in view, never with someone getting ready to speak.
 - direction: for camera, what to do in that shot, in one plain sentence of at most 16 words: place, action, where to look. For asset, exactly what to show, such as "Screenshot of the sign-up screen". For graphic, "".
 - asset: for asset shots, the id of the matching item from their list, or "" when nothing on it fits. Otherwise "".
 - graphic: a simple stand-in for the animation, used only while it is being made. For role graphic it fills the screen and must not be none. For camera it is a small panel over the footage: only where it adds a figure or a list the words alone do not make clear, otherwise none. The first shot is the exception: when it is camera, give it words with a title of at most 5 words that tells somebody watching without sound what this is about, not the line itself. For asset, none, or words with a title of at most 4 words. Do not use the same kind twice in a row.
@@ -78,6 +78,7 @@ For each shot decide:
 - picture: a prompt for a photo that could stand in if the person has nothing to show. One concrete everyday scene or object, at most 30 words. No text in it, no famous people, no brands. "" for asset shots.
 - transition: how the shot arrives. cut is a plain cut. whip throws everything off the ground and the next things onto it, and joins shots of one run. zoom is for a surprise, wipe for a new section, at most twice, fade for near the end, at most once.
 And for the whole reel:
+- opening: how the first shot begins, because it decides who stays. What is seen, said and heard there point at the same thing, and the picture adds what the line leaves out instead of repeating it: it can be a second reason to stay, such as what is at risk while the line names the promise. seen: the kind of first picture, from the list below. see: what exactly is in the very first frame, in at most 20 plain words. sound: one effect heard with that frame, only if something in the picture really makes it or lands, never riser, or "" (often right). The direction, visual and graphic of the first shot carry this picture out, starting inside it: never with somebody getting ready to speak.
 - title: the words on the cover, at most 7, a reason to tap.
 - accent: the highlight colour that suits the subject. amber is the warm, printed one; yellow is brighter.
 - post: the text under the video. A first sentence of at most 125 characters that works before "more" is tapped and names the subject in words people search for, 2 to 4 short sentences that add to the video, a question or call to action, then a last line of 3 to 5 specific hashtags. Under 120 words.`;
@@ -177,7 +178,7 @@ export function scriptPrompt(
       user: `Write a first draft for a 30 to 45 second video of 6 to 10 lines, 75 to 110 spoken words in total. The person will say it themselves.${unseen}
 Work in this order, because the lines depend on it:
 1. angle: the one thing this video says, in at most 20 words, and the feeling a viewer leaves with. format: the id of the way of telling it that this material asks for, not the safest one.
-2. openings: 6 candidates, each a different way to open. way names it.
+2. openings: 6 candidates, each a different way to open. way names it, and after it says in a few words what the first frame would show. A line whose first frame nobody can picture is weaker than one that brings its picture along.
 3. endings: 4 candidates, each a different way to end. way names it.
 4. lines: the script, using the opening and the ending that belong together best and are true. Not necessarily word for word. line is exactly what is said in one shot, at most 18 words.
 Build it on what they told you, using their own details and words. If the idea is thin, choose one clear angle. Do not fill gaps with invented detail.
@@ -245,7 +246,7 @@ notes: at most 4, the most damaging first, and none when it is ready. shot count
 ${wrap(`${request.seconds.toFixed(0)} seconds, ${request.music ? "with" : "without"} music.\n${request.shots.map((s, i) => `${i + 1}. [${s.kind}, ${s.seconds.toFixed(1)} s] says: ${s.line}${s.visual ? ` | meant to show: ${s.visual}` : ""}`).join("\n")}`)}`,
     };
   }
-  const talk = { plan: "direction, visual, motif and the music prompt are", openings: "why is", heroes: "note is", rewrite: "", post: "", questions: "" }[request.task];
+  const talk = { plan: "direction, visual, opening.see, motif and the music prompt are", openings: "why and see are", heroes: "note is", rewrite: "", post: "", questions: "" }[request.task];
   const system = `${RULES}\nVoice: ${VOICE[request.tone]}${request.task === "questions" ? ENGLISH : inLanguage(request.lang, talk)}`;
   switch (request.task) {
     case "questions":
@@ -255,13 +256,16 @@ ${wrap(`${request.seconds.toFixed(0)} seconds, ${request.music ? "with" : "witho
         system: `${system}\n\n${GRAPHICS}`,
         user: `${PLAN}
 ${DIRECTION}
-${request.faceless ? `${FACELESS}\n` : ""}${direct(request.recipe, request.motion, request.hero)}
+Kinds of first picture:
+${firstPictures({ film: !request.faceless, draw: request.recipe !== "none" })}
+${request.opening ? `They already picked how it opens, and that stands: seen is "${request.opening.seen}", and the first frame shows what it says under First frame.\n` : ""}${request.faceless ? `${FACELESS}\n` : ""}${direct(request.recipe, request.motion, request.hero)}
 ${wrap(
   [
     request.idea && `What it is about: ${request.idea}`,
     request.assets.length
       ? `Their list of things to show:\n${request.assets.map((a) => `${a.id}: ${a.name}${a.have ? "" : " (not added yet)"}`).join("\n")}`
       : "They have not listed anything to show.",
+    request.opening && `First frame: ${request.opening.see}`,
     ...request.script.map((l, i) => `${i + 1}. ${l}`),
   ]
     .filter(Boolean)
@@ -279,9 +283,12 @@ ${wrap(`Whole script:\n${request.script.join("\n")}\n\nLine to rewrite:\n${reque
       return {
         system,
         user: `Offer 5 other ${end ? "last" : "opening"} lines for this script, for its author to choose from. Each replaces ${end ? "the last line, follows naturally from the line before it" : "line 1, leads naturally into line 2"}, and works in a different way from the others and from the line there now. Think of ten, and keep the five that pass every test. The strongest comes first.
-${end ? ENDING : OPENING}
+${end ? ENDING : `${OPENING}
+Each comes with the first picture it is made for. What is seen and what is said point at the same thing, and neither repeats the other. Use five different kinds:
+${firstPictures({ film: !request.faceless, draw: true })}`}
 Use only what is in the script and the idea. When neither gives a figure, use none.
 why: what this line does to a viewer, told to the author in at most 7 plain words, such as "${end ? "Sends them back to the start" : "Starts with what it cost you"}".
+${end ? `seen: result. see: "".` : `seen: the kind of first picture. see: what is in the very first frame, in at most 14 plain words, ${request.faceless ? "drawn or a photograph; nobody is filmed" : "something they can film alone with a phone or that can be drawn"}. Only things the script or the idea has.`}
 ${wrap(`${who(request.about)}${request.idea && `Idea: ${request.idea}\n`}Script:\n${request.script.map((l, i) => `${i + 1}. ${l}`).join("\n")}`)}`,
       };
     }

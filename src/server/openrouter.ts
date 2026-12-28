@@ -203,9 +203,13 @@ async function plan(request: Of<"plan">, job: Job): Promise<AiResult<"plan">> {
   const made = await write("plan", buildPrompt(request), job);
   if (made.shots.length !== request.script.length) throw new Error("the plan does not match its script");
   const look = { ...made.look, ...tidyColours(made.look), style: request.motion === "auto" ? made.look.style : request.motion, motif: made.look.motif.trim().slice(0, 400) };
+  // What the person picked is not the director's to change.
+  const { seen, see } = request.opening ?? made.opening;
+  const sound = made.opening.sound === "riser" || request.recipe === "none" ? "" : made.opening.sound;
   return {
     ...made,
     look,
+    opening: { seen, see: see.trim().slice(0, 300), sound },
     music: { ...made.music, prompt: made.music.prompt.trim().slice(0, 600) },
     shots: made.shots.map((shot) => {
       const s = fitRecipe(shot, request.recipe);

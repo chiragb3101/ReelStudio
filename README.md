@@ -123,6 +123,7 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/core/setup.ts` | What was chosen about layout, style, character and sound, and how it steers the plan. |
 | `src/core/pair.ts`, `src/server/pairs.ts`, `src/ui/phone.tsx` | A phone as the camera. |
 | `src/core/profile.ts`, `launch.ts` | What the person said about themselves, and the prompt for the agent that built their app. |
+| `src/core/hooks.ts`, `src/server/openings.ts` | How a reel begins: said, heard and seen, and real first lines with their links. |
 | `src/server/craft.ts` | What the writer knows about openings, endings and what holds in between. |
 | `src/core/formats.ts` | The 13 ways to tell a story, for the writer and for the person who asks for another. |
 | `src/server/styles.ts` | The 10 editing styles: how to plan a reel in it, how to draw it, and one finished scene to learn from. |
@@ -148,7 +149,12 @@ Matching captions to a recorded voice downloads a speech model of about 80 MB fr
 - **Subject in 3 seconds, hook within 6.** [TikTok's creative guide](https://ads.tiktok.com/help/article/creative-best-practices?lang=en) says so, and its [Creative Codes](https://ads.tiktok.com/business/library/Creative_Codes_ENG.pdf) report 90% of ad recall landing within 6 seconds. That is about ads, and the studies are from 2020 to 2022.
 - **Worth watching through and worth sending on.** Instagram's head named [watch time, likes and sends](https://www.socialmediatoday.com/news/instagram-shares-algorithm-insights-for-2025/738034/) as the signals that matter most, with sends counting slightly more for reaching strangers.
 - **30 to 45 seconds is a choice, not a law.** In [9.8 million brand Reels](https://www.socialinsider.io/blog/instagram-reels-length/), 45 to 60 seconds did best, which is a correlation. A shorter reel is quicker to make, and people can ask for more.
-- **Ways to open** are adapted from the [hook-writer](https://github.com/social-media-skills/skills) and [reels-scripting](https://github.com/charlie947/social-media-skills) skills (both MIT).
+- **How it begins** is one choice of three things that agree: what is said (20 ways), heard (7) and seen first (21), in `src/core/hooks.ts`. People pick a line together with its first picture; the plan, the filming and the animation keep to it.
+- **A wording is not a trick.** In the [on-screen hooks of 46,605 TikToks](https://huggingface.co/datasets/benxh/tiktok-hooks-finetune) we ranked each English one among the videos of its own account (35,528 videos, 623 accounts, to January 2025). A number in it, a question, "POV", "stop", "you", long or short: none moved the average place by more than 2 in 100 with any certainty. So the writer is told to choose by the material. The accounts are apps selling themselves, and it says nothing about pictures. The set is not in this repository, since where it was first collected is unclear.
+- **Real first lines.** `src/server/openings.ts` holds 38 picked by hand from the 358 in [viral-hooks-skill](https://github.com/kumard3/viral-hooks-skill) (MIT), each with its link. In that set, 81% of the 228 that were spoken have their first word within half a second, which is what a first take is held to.
+- **The first pictures** come from open skills and editors' advice, not from a measurement: we found no public set that says what the first frame showed and how the video did.
+- **What each part adds.** Seen, heard and read should each say something new, a claim is backed early, and a second question opens halfway: from [ThisathKR's masterclass on hooks](https://x.com/ThisathKR/status/2136830969021608295), in our own words. That is a practitioner's opinion, not a measurement.
+- **Ways to open** were first adapted from the [hook-writer](https://github.com/social-media-skills/skills) and [reels-scripting](https://github.com/charlie947/social-media-skills) skills (both MIT).
 
 Claims that circulate without a source, such as sends counting 3 to 5 times a like, are left out. How to end, and what holds in the middle, is editors' practice and not measured.
 

@@ -306,7 +306,7 @@ describe("prompts", () => {
     }
   });
   it("produces a strict schema", () => {
-    expect(resultSchema("plan")).toMatchObject({ type: "object", additionalProperties: false, required: ["title", "look", "music", "accent", "shots", "post"] });
+    expect(resultSchema("plan")).toMatchObject({ type: "object", additionalProperties: false, required: ["title", "look", "music", "accent", "opening", "shots", "post"] });
     expect(JSON.stringify(resultSchema("plan"))).not.toContain("minItems");
   });
 });

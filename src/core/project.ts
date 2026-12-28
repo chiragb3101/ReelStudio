@@ -106,7 +106,7 @@ export const plainWords = (title: string) => ({ kind: "words" as const, title, i
 const spoken = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** How much of the shorter line is in the other one, from 0 to 1. */
-function alike(a: string, b: string): number {
+export function alike(a: string, b: string): number {
   const [one, two] = [new Set(spoken(a)), new Set(spoken(b))];
   return [...one].filter((w) => two.has(w)).length / Math.max(1, Math.min(one.size, two.size));
 }

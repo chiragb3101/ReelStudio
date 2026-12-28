@@ -6,6 +6,7 @@ import type { AiAsk } from "@/core/ai-contract";
 import { pagesOf, picturesFor, rehearse, settingFor } from "@/core/art";
 import { spread, tokenize } from "@/core/captions";
 import { drawFrame } from "@/core/draw";
+import { openingOf } from "@/core/hooks";
 import { DEFAULT_LOOK } from "@/core/look";
 import { importTrack, UserError } from "@/core/media";
 import { asArt, gather, sheetOf, shownIn, type Found } from "@/core/photos";
@@ -115,6 +116,7 @@ async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, 
   const { bg, alt, ink, pop, motif } = project.look ?? DEFAULT_LOOK;
   const picture = shot.picture ? clips.get(shot.picture) : undefined;
   const light = isLight(project.setup, segment.layout);
+  const opening = at === 0 ? openingOf(shot) : null;
   // A change keeps the photographs the scene is built on.
   const had = ask ? (shot.art?.photos ?? []).flatMap((p) => {
     const clip = clips.get(p.clipId);
@@ -141,6 +143,7 @@ async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, 
     sources: pagesOf(shot).slice(0, 6),
     ...(sheet ? { sheet } : {}),
     first: at === 0,
+    ...(opening ? { seen: opening.seen } : {}),
     last: at === project.shots.length - 1,
     now: ask ? (shot.art?.code ?? "") : "",
     ask,

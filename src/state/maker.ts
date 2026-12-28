@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { askAi, keepVoice, myVoice, VoiceGone } from "@/core/ai";
 import type { ACCENT_NAMES, AiResult } from "@/core/ai-contract";
 import { normal, tokenize, withScriptSpelling } from "@/core/captions";
+import { openingOf } from "@/core/hooks";
 import { tidyGraphic } from "@/core/graphics";
 import { TEMPO } from "@/core/synth";
 import { estimateCaptions } from "@/core/listen";
@@ -191,6 +192,7 @@ async function plan(studio: Studio, signal: AbortSignal) {
   const { id, ...before } = studio.peek();
   const lines = checked({ ...before, id });
   const setup = before.setup ?? DEFAULT_SETUP;
+  const picked = lines[0] ? openingOf(lines[0]) : null;
   const made = await askAi(
     {
       task: "plan",
@@ -203,6 +205,7 @@ async function plan(studio: Studio, signal: AbortSignal) {
       recipe: before.faceless ? "motion" : setup.recipe,
       motion: setup.motion,
       hero: setup.hero,
+      opening: picked?.see ? { seen: picked.seen, see: picked.see } : null,
     },
     signal,
   );
@@ -218,7 +221,9 @@ async function plan(studio: Studio, signal: AbortSignal) {
       .map((s) => {
         const i = lines.findIndex((l) => l.id === s.id);
         const shot = made.shots[i];
-        return !shot || s.planned === s.line || s.line !== lines[i].line ? s : dress(s, shot, assets, studio.clips, !!p.faceless);
+        if (!shot || s.planned === s.line || s.line !== lines[i].line) return s;
+        const next = dress(s, shot, assets, studio.clips, !!p.faceless);
+        return i === 0 && made.opening.see ? { ...next, opening: { ...made.opening, line: s.line.trim() } } : next;
       });
     // Later on, an unused one may have been taken out on purpose.
     if (!again) place(shots, assets, brief.assets, studio.clips);
