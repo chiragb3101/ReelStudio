@@ -9,7 +9,9 @@ const id = z.string().min(1).max(60);
 const lang = z.string().regex(/^[a-z]{2,8}$/).default("en");
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i);
 /** A small JPEG, as the browser makes them. */
-const still = z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).max(260_000);
+/** Letters a still may have as a data URL. */
+export const MOST_STILL = 260_000;
+const still = z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/).max(MOST_STILL);
 
 /** What the person told the app about themselves. */
 const about = z.string().trim().max(1500).default("");

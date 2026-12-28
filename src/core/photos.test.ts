@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { asArt, shownIn, type Found } from "./photos";
+import { MOST_STILL } from "./ai-contract";
+import { asArt, sendable, shownIn, type Found } from "./photos";
 import { pagesOf } from "./art";
 import { mediaOf, newProject, newShot, photoCredits, wholePost } from "./project";
 import type { Clip } from "./types";
@@ -13,6 +14,10 @@ describe("photographs of a scene", () => {
     expect(shownIn("rect(0,0,1,1)", found)).toEqual([]);
     expect(shownIn('print("photo" + i,1,2,3)', found)).toHaveLength(3);
     expect(shownIn("print(`photo${i}`,1,2,3)", found)).toHaveLength(3);
+  });
+  it("are sent on one page that the server accepts, however many there are", () => {
+    expect(sendable((quality) => (quality > 0.5 ? "x".repeat(MOST_STILL + 1) : "small"))).toBe("small");
+    expect(sendable(() => "x".repeat(MOST_STILL + 1))).toBeUndefined();
   });
   it("belong to the reel, so saving it keeps them", () => {
     const art = { code: "", sounds: [], speaks: false, line: "", layout: "scene" as const, ...asArt(found) };

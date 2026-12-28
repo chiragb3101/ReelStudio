@@ -156,19 +156,19 @@ async function compose(shot: Shot, project: Project, clips: ReadonlyMap<string, 
     art = await write({ ...base, ask: "", now: art.code, error: seen.error.slice(0, 600) });
     seen = await look(art, shot, project, clips, found, signal);
   }
-  try {
-    // One look at its own work catches what cannot be seen in code. A second only while lettering still collides.
-    for (let looks = 0; looks < 2 && (looks === 0 || seen.faults.length); looks++) {
+  // One look at its own work catches what cannot be seen in code. A second only while lettering still collides.
+  for (let looks = 0; looks < 2 && (looks === 0 || seen.faults.length); looks++) {
+    try {
       const better = await write({ ...base, ask: "", now: art.code, frames: seen.frames, error: seen.faults.join("; ").slice(0, 600) });
       if (better.code === art.code) break;
       const now = await look(better, shot, project, clips, found, signal);
       if ("error" in now || now.faults.length > seen.faults.length) break;
       art = better;
       seen = now;
+    } catch (e) {
+      signal.throwIfAborted();
+      console.warn("scene kept as it was:", e);
     }
-  } catch (e) {
-    signal.throwIfAborted();
-    console.warn("scene kept as first written:", e);
   }
   const shown = shownIn(art.code, found);
   return { art: { ...art, ...asArt(shown) }, photos: shown.map((p) => p.clip) };

@@ -1,3 +1,4 @@
+import { MOST_STILL } from "./ai-contract";
 import { findPhotos } from "./commons";
 import { isolate, MAX_CUT } from "./isolate";
 import { newId } from "./project";
@@ -66,6 +67,15 @@ export async function gather(wishes: readonly PhotoWish[], projectId: string, si
   return found;
 }
 
+/** The best quality of this picture that may still be sent. */
+export function sendable(at: (quality: number) => string): string | undefined {
+  for (const quality of [0.75, 0.6, 0.45, 0.3]) {
+    const url = at(quality);
+    if (url.length <= MOST_STILL) return url;
+  }
+  return undefined;
+}
+
 /** All of them on one page with their names, for the model to choose from. */
 export async function sheetOf(found: readonly Found[]): Promise<string | undefined> {
   if (!found.length) return undefined;
@@ -87,7 +97,7 @@ export async function sheetOf(found: readonly Found[]): Promise<string | undefin
     ctx.fillStyle = "#fff";
     ctx.fillText(name, x + 8, y + 25);
   }
-  return canvas.toDataURL("image/jpeg", 0.75);
+  return sendable((quality) => canvas.toDataURL("image/jpeg", quality));
 }
 
 /** Only what the code shows is kept with the reel. */
