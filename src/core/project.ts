@@ -39,6 +39,7 @@ export function copyReel(p: Project, footage: Iterable<Clip>): { project: Projec
       ...s,
       clipId: moved(s.clipId),
       picture: moved(s.picture),
+      ...(s.art?.photos ? { art: { ...s.art, photos: s.art.photos.flatMap((p) => { const clipId = moved(p.clipId); return clipId ? { ...p, clipId } : []; }) } } : {}),
       voice: s.voice && voice ? { ...s.voice, clipId: voice } : null,
     };
   });
@@ -52,7 +53,7 @@ export function mediaOf(p: Pick<Project, "shots" | "brief" | "music">): string[]
   return [
     p.music?.clipId,
     ...(p.music?.tracks ?? []),
-    ...p.shots.flatMap((s) => [s.clipId, s.voice?.clipId, s.picture]),
+    ...p.shots.flatMap((s) => [s.clipId, s.voice?.clipId, s.picture, ...(s.art?.photos?.map((a) => a.clipId) ?? [])]),
     ...(p.brief?.assets.map((a) => a.clipId) ?? []),
   ].filter((id) => !!id) as string[];
 }
@@ -63,6 +64,7 @@ export function withoutLost(s: Shot, there: { has: (id: string) => boolean }): S
   if (s.clipId && !there.has(s.clipId)) Object.assign(next, { clipId: null, trimStart: 0, trimEnd: 0, captions: null });
   if (s.voice && !there.has(s.voice.clipId)) next.voice = null;
   if (s.picture && !there.has(s.picture)) next.picture = null;
+  if (s.art?.photos?.some((p) => !there.has(p.clipId))) next.art = { ...s.art, photos: s.art.photos.filter((p) => there.has(p.clipId)) };
   return next;
 }
 
@@ -191,6 +193,17 @@ export function postText(p: Project): string {
     .filter(Boolean)
     .join("\n\n");
 }
+
+/** Who took the photographs in this reel, where their licence asks for it. Belongs under the reel, whatever else is there. */
+export function photoCredits(p: Project): string {
+  const names = [...new Set(p.shots.flatMap((s) => s.art?.photos?.flatMap((a) => a.credit ?? []) ?? []))];
+  if (!names.length) return "";
+  const versions = [...new Set(names.flatMap((n) => /CC BY (\d\.\d)/.exec(n)?.[1] ?? []))];
+  return `Photos, cropped, from Wikimedia Commons: ${names.join(", ")}. ${versions.map((v) => `creativecommons.org/licenses/by/${v}`).join(" ")}`;
+}
+
+/** What goes under the reel: the person's text, then the credits their photographs need. */
+export const wholePost = (p: Project) => [postText(p).trim(), photoCredits(p)].filter(Boolean).join("\n\n");
 
 const WORDS_PER_SECOND = 2.6;
 

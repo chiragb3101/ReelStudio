@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ANGLES, ENERGIES, GRAPHICS, HAIRS, LAYOUTS, LETTERINGS, MOODS, MOTIONS, RECIPES, ROLES, SOUNDS, TONES, TRANSITIONS, VOICES } from "./types";
+import { ANGLES, ENERGIES, GRAPHICS, HAIRS, LAYOUTS, LETTERINGS, MOODS, MOST_PHOTOS, MOTIONS, RECIPES, ROLES, SOUNDS, TONES, TRANSITIONS, VOICES } from "./types";
 
 const line = z.string().trim().min(1).max(600);
 const tone = z.enum(TONES);
@@ -37,6 +37,11 @@ const scene = z.object({
   /** What pic1 is, when the person gave something to show. */
   picture: z.string().max(300),
   pictureSize: z.string().max(40),
+  /** Photographs that were found for it, by name, and one sheet that shows them. */
+  photos: z.array(z.object({ name: z.string().regex(/^photo\d$/), what: z.string().max(80), cut: z.boolean(), person: z.boolean().default(false) })).max(MOST_PHOTOS).default([]),
+  sheet: still.optional(),
+  /** The pages its facts come from. */
+  sources: z.array(z.object({ title: z.string().max(140), site: z.string().max(120) })).max(6).default([]),
   first: z.boolean(),
   last: z.boolean(),
   /** The scene as it is now, when it is to be changed. */
@@ -143,7 +148,7 @@ export const heroShape = hero;
 export type AiAsk = z.input<typeof aiRequest>;
 export type SceneRequest = z.infer<typeof scene>;
 
-export const ACCENT_NAMES = ["yellow", "green", "blue", "pink"] as const;
+export const ACCENT_NAMES = ["yellow", "amber", "green", "blue", "pink"] as const;
 
 const planned = z.object({
   role: z.enum(ROLES),
@@ -157,10 +162,11 @@ const planned = z.object({
   layout: z.enum(LAYOUTS),
   visual: z.string(),
   energy: z.enum(ENERGIES),
+  photos: z.array(z.object({ find: z.string(), cut: z.boolean(), person: z.boolean().default(false) })).default([]),
 });
 const plan = z.object({
   title: z.string(),
-  look: z.object({ motif: z.string(), bg: z.string(), alt: z.string(), ink: z.string(), pop: z.string(), lettering: z.enum(LETTERINGS) }),
+  look: z.object({ motif: z.string(), bg: z.string(), alt: z.string(), ink: z.string(), pop: z.string(), lettering: z.enum(LETTERINGS), style: z.enum(MOTIONS).default("auto") }),
   music: z.object({ mood: z.enum(MOODS), prompt: z.string() }),
   accent: z.enum(ACCENT_NAMES),
   shots: z.array(planned).min(1).max(20),
@@ -181,6 +187,8 @@ export const written = {
   /** What is written before the editor sees it. The order matters: the lines are built from what comes first. */
   draft: z.object({
     angle: z.string(),
+    /** Which way of telling it, see `src/core/formats.ts`. */
+    format: z.string().default(""),
     openings: z.array(z.object({ way: z.string(), line: z.string() })),
     endings: z.array(z.object({ way: z.string(), line: z.string() })),
     lines: z.array(z.object({ line: z.string().min(1), sources: z.array(z.number()) })).min(1),

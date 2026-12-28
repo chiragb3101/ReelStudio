@@ -40,6 +40,7 @@ import { useListening } from "./use-listening";
 
 const ACCENTS = [
   { value: MADE_ACCENTS.yellow, name: "Yellow" },
+  { value: MADE_ACCENTS.amber, name: "Amber" },
   { value: MADE_ACCENTS.green, name: "Green" },
   { value: MADE_ACCENTS.blue, name: "Blue" },
   { value: MADE_ACCENTS.pink, name: "Pink" },
@@ -353,6 +354,7 @@ function LookPanel({ onListen, onMusic, busy }: { onListen: () => void; onMusic:
           value={style.look}
           options={[
             { value: "marker", label: "Marker" },
+            { value: "mixed", label: "Paper" },
             { value: "block", label: "Block" },
             { value: "plain", label: "Plain" },
           ]}

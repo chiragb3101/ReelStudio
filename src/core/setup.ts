@@ -1,4 +1,4 @@
-import type { Bed, Hero, Layout, Recipe, Role, Setup, Shot } from "./types";
+import type { Bed, Hero, Layout, Motion, Project, Recipe, Role, Setup, Shot, Style } from "./types";
 
 export const DEFAULT_SETUP: Setup = { recipe: "mix", motion: "auto", hero: null, bed: "soft", reader: "app", done: false };
 
@@ -6,6 +6,24 @@ export const DEFAULT_SETUP: Setup = { recipe: "mix", motion: "auto", hero: null,
 export const BED_VOLUME: Record<Bed, number> = { soft: 0.28, full: 0.55, none: 0.28 };
 
 const FIXED: Partial<Record<Recipe, Layout>> = { top: "below", bottom: "above", light: "over", none: "full", motion: "full" };
+
+/** The style this reel is made in: the person's choice, or else what the director settled on. */
+export const styleOf = (p: Pick<Project, "setup" | "look">): Motion => (p.setup && p.setup.motion !== "auto" ? p.setup.motion : (p.look?.style ?? "auto"));
+
+/** Somebody cut out of their take gets the white edge everything else in these styles has. */
+export const isSticker = (p: Pick<Project, "setup" | "look">) => ["collage", "paper"].includes(styleOf(p));
+
+/** Styles that show the thing itself, one after another, need more to choose from than those built round one hero. */
+export const photosFor = (motion: Motion) => (motion === "news" || motion === "essay" ? 3 : 2);
+
+/** Captions that belong to a style, until the person chooses others. */
+export const CAPTIONS_FOR: Partial<Record<Motion, Partial<Style>>> = {
+  collage: { look: "mixed" },
+  docu: { look: "mixed" },
+  // A small strip under the chin leaves the picture to the evidence.
+  news: { look: "block", captionScale: 0.7 },
+  essay: { look: "mixed", captionScale: 0.85 },
+};
 
 /** The layout the person chose for the reel, whatever the plan says. */
 export const layoutFor = (recipe: Recipe, planned: Layout): Layout => FIXED[recipe] ?? planned;

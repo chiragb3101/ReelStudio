@@ -8,12 +8,13 @@ import { estimateCaptions } from "@/core/listen";
 import { importPicture, importVoice, UserError } from "@/core/media";
 import { aboutOf, myProfile } from "@/core/profile";
 import { isFilmed, needsVoice, newBrief, newId, ownTakes, plainWords, relined, voiceOf } from "@/core/project";
-import { BED_VOLUME, DEFAULT_SETUP } from "@/core/setup";
+import { BED_VOLUME, CAPTIONS_FOR, DEFAULT_SETUP } from "@/core/setup";
 import type { Asset, Clip, Graphic, MadeVoice, Project, Shot } from "@/core/types";
 import { shows, useStudio, type Studio } from "./studio";
 
 export const ACCENTS: Record<(typeof ACCENT_NAMES)[number], string> = {
   yellow: "#FFDC32",
+  amber: "#F5B324",
   green: "#7CF29C",
   blue: "#7FD4FF",
   pink: "#FF9BC2",
@@ -59,6 +60,7 @@ function dress(shot: Shot, made: Planned, assets: Asset[], clips: ReadonlyMap<st
     layout: made.layout,
     visual: made.visual.trim(),
     energy: made.energy,
+    photos: made.photos,
     card: false,
   };
   if (role === "graphic" && !next.graphic) next.graphic = plainWords(shot.line);
@@ -224,7 +226,7 @@ async function plan(studio: Studio, signal: AbortSignal) {
       shots,
       brief: { ...brief, assets },
       // The look and the music are chosen once. After that they are the person's.
-      style: again ? p.style : { ...p.style, accent: ACCENTS[made.accent], lettering },
+      style: again ? p.style : { ...p.style, accent: ACCENTS[made.accent], lettering, ...(p.style.look === "marker" ? CAPTIONS_FOR[look.style] : {}) },
       look: again ? (p.look ?? look) : look,
       music: again || p.music ? p.music : { mood: made.music.mood, bpm: TEMPO[made.music.mood], prompt: made.music.prompt, clipId: null, volume: BED_VOLUME[setup.bed], ...(setup.bed === "none" ? { off: true } : {}) },
       cover: { ...p.cover, title: p.cover.title ?? (made.title.trim() || null) },

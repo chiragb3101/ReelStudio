@@ -47,15 +47,15 @@ export function Monitor({ playback }: { playback: Playback }) {
   const playing = usePlayhead(playback, (s) => s.playing);
   const loading = usePlayhead(playback, (s) => s.loading);
   const muted = usePlayhead(playback, (s) => s.muted);
-  const { style, look, language, brief, music } = project;
+  const { style, look, language, brief, music, setup } = project;
 
   useEffect(() => {
     if (!canvas.current) return;
     return playback.attach(new Player(canvas.current, playback.push));
   }, [playback]);
   useEffect(() => {
-    playback.player?.load(timeline, clips, { style, look, language, brief, music });
-  }, [playback, timeline, clips, style, look, language, brief, music]);
+    playback.player?.load(timeline, clips, { style, look, language, brief, music, ...(setup ? { setup } : {}) });
+  }, [playback, timeline, clips, style, look, language, brief, music, setup]);
 
   const toggle = useCallback(() => {
     const { player } = playback;

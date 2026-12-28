@@ -2,7 +2,8 @@ import { z } from "zod";
 import { written, type AiRequest, type WritingTask } from "@/core/ai-contract";
 import { heroOptions } from "@/core/setup";
 import type { Hero, Motion, Recipe, Source, Tone } from "@/core/types";
-import { ENDING, LAUNCH, MIDDLE, OPENING } from "./craft";
+import { ENDING, LAUNCH, MIDDLE, OPENING, TELLING } from "./craft";
+import { EDITING, STYLES } from "./styles";
 
 export type WritingRequest = Extract<AiRequest, { task: WritingTask }>;
 
@@ -35,7 +36,7 @@ ${MATERIAL}
 Honesty matters more than punch. Use facts from the material, and beyond it only common knowledge you are certain of. Never invent statistics, studies, prices, clients, quotes, or things that happened to the person. Say "I" about an experience only if the material does. If a line would need a number you do not have, write a line that works without one.
 Write for the ear: words people say, sentences that fit in one breath. No hashtags, emoji, stage directions or markdown in spoken lines. No stock phrases, no "it's not this, it's that", no dashes.`;
 
-const CRAFT = `${OPENING}\n\n${MIDDLE}\n\n${ENDING}`;
+const CRAFT = `${TELLING}\n\n${OPENING}\n\n${MIDDLE}\n\n${ENDING}`;
 
 const GRAPHICS = `A motion graphic is data that our software animates in time with the voice. Kinds:
 - words: big moving lettering. title is what it says, at most 8 words; items empty. Good for the hook and the last line.
@@ -51,6 +52,7 @@ const DIRECTION = `You are the director and the editor of this video. Think of i
 For the whole reel:
 - look: motif is the one picture, object or gesture that keeps coming back and changes as the story goes, plus how things move, in at most 35 words. When somebody drawn comes back, end motif with exactly how they are drawn, for example: hero: person({hair:"bun",skin:3,top:"#2E7D6B",hairColor:"#1B1B1B"}). hair is short, long, bun, curly, cap, scarf or bald; skin is 0 to 4. Every shot then draws that same person. bg is the main ground (strong and saturated, or near black; it must suit the subject, and be different from what everybody would pick), alt a second ground, ink the lettering, pop a contrasting colour for things. All are #rrggbb. ink must stand out strongly on both bg and alt. lettering: condensed (loud, news, sport), round (friendly, funny, everyday) or serif (story, premium, serious).
 - music: mood is drive (percussive, desi, confident), bright (happy, quick), calm (warm, thoughtful), tense (stakes, a secret) or lofi (relaxed, personal). prompt describes an instrumental track for a composer in at most 40 words: genre, instruments, energy, no vocals, no artist names.
+- look.style: the style everything is made in, by the name given below.
 For each shot also:
 - layout: how the person and the animation share the screen. Only for role camera or a filmed asset; other shots return full.
   over: animated lettering and objects around the person. The strongest way to open.
@@ -61,6 +63,7 @@ For each shot also:
   full: only the person. For one honest or emotional line, at most a third of the camera shots.
   Vary them with the story; the same layout may stay for two shots in a row when they belong together.
 - visual: what the animation shows, for the motion designer who writes it as code, in 25 to 60 words. Say what is on screen at the first moment, what happens on which spoken word, and how it ends. A small story with objects, not words on a background: recreated phone screens, things that stack, break, race, get crossed out, characters who react. For an asset shot: how the person's picture comes in and what gets pointed at. When the speaker is filmed anywhere in this reel, never have them drawn too: show objects, screens, hands and other people instead. When the same picture of theirs comes back, move in on another part of it. For layout full with a person: "".
+- photos: 0 to 2 real photographs for the visual, when its style uses them; up to 3, one for each thing the line names, in news and essay. They come from a public archive of free pictures: things, animals, tools, vehicles, buildings, company headquarters, cities, streets, nature, machines, food, events and old scenes are in it. Logos, apps, screens, charts and ideas are not. find: the thing itself as an archive would name it, in 1 to 3 plain English words whatever the language of the video, such as "chess piece", "typewriter", "steam locomotive". The last word is the noun. cut: true for one object that should stand free of its background, false for a place or a scene. person: true only when it is a real public figure whom the line itself names; find is then their name, cut is false, and visual shows the photograph plainly, with nothing done to it and nothing about them that the line does not say. Never anybody else's name. visual says what each is doing there, and must still work if one is not found. [] for layout full with a person, and when lettering or screens say it better.
 - energy: how big the music is: low, mid, high, or stop (silence under one line that must land, at most once).`;
 
 const PLAN = `The script is approved. Plan how the person films it alone with a phone, and how it is edited. Return exactly one entry per numbered line, in order.
@@ -73,10 +76,10 @@ For each shot decide:
 - graphic: a simple stand-in for the animation, used only while it is being made. For role graphic it fills the screen and must not be none. For camera it is a small panel over the footage: only where it adds a figure or a list the words alone do not make clear, otherwise none. The first shot is the exception: when it is camera, give it words with a title of at most 5 words that tells somebody watching without sound what this is about, not the line itself. For asset, none, or words with a title of at most 4 words. Do not use the same kind twice in a row.
 - emphasis: 1 to 3 single words from the line that carry it.
 - picture: a prompt for a photo that could stand in if the person has nothing to show. One concrete everyday scene or object, at most 30 words. No text in it, no famous people, no brands. "" for asset shots.
-- transition: how the shot arrives. cut mostly; zoom for a surprise; wipe for a new section, at most twice; fade at most once, near the end.
+- transition: how the shot arrives. cut is a plain cut. whip throws everything off the ground and the next things onto it, and joins shots of one run. zoom is for a surprise, wipe for a new section, at most twice, fade for near the end, at most once.
 And for the whole reel:
 - title: the words on the cover, at most 7, a reason to tap.
-- accent: the highlight colour that suits the subject.
+- accent: the highlight colour that suits the subject. amber is the warm, printed one; yellow is brighter.
 - post: the text under the video. A first sentence of at most 125 characters that works before "more" is tapped and names the subject in words people search for, 2 to 4 short sentences that add to the video, a question or call to action, then a last line of 3 to 5 specific hashtags. Under 120 words.`;
 
 const FACELESS = `Nobody is filmed: the whole reel is made, with a voice reading the lines. So:
@@ -93,20 +96,10 @@ const RECIPE: Record<Recipe, string> = {
   motion: "",
 };
 
-/** How the animations are drawn. */
-const MOTION: Record<Motion, string> = {
-  auto: "",
-  type: "The motion style is big type: lettering is the picture. Words and figures stack, slam, stretch and get crossed out, with at most one object to a scene. Two colours and the accent.",
-  screens: "The motion style is clean screens: recreated apps, chats, notifications and windows on a calm, light ground, with cursors and taps. bg is nearly white or a pale tint, and ink is dark.",
-  paper: "The motion style is paper cut-outs: layered flat shapes with a hard offset shadow, in a warm limited palette, sliding and folding in like a pop-up book.",
-  sketch: "The motion style is hand-drawn: marker lines that draw themselves on paper, arrows, underlines and simple doodles. bg is a paper white, ink is nearly black, and pop is one marker colour.",
-  story: "The motion style is a character story: the hero lives through what the lines say, scene after scene, like a small cartoon with objects and places.",
-};
-
 const direct = (recipe: Recipe, motion: Motion, hero: Hero | null) =>
   [
     RECIPE[recipe],
-    recipe === "none" ? "" : MOTION[motion],
+    recipe === "none" ? `look.style is ${motion}.` : `${EDITING}\n${STYLES[motion].plan}${motion === "auto" ? "" : `\nlook.style is ${motion}.`}`,
     recipe === "none"
       ? ""
       : hero
@@ -158,6 +151,7 @@ Then list at most 4 facts as short plain sentences, each citing its page. Leave 
 /** A first version, on its way past the editor. */
 export interface Draft {
   angle: string;
+  format?: string;
   openings: { way: string; line: string }[];
   endings: { way: string; line: string }[];
   lines: { line: string; sources: number[] }[];
@@ -180,9 +174,9 @@ export function scriptPrompt(
   if (!request.lines.length && !draft) {
     return {
       system,
-      user: `Write a first draft for a 30 to 45 second video of 6 to 8 lines, 75 to 110 spoken words in total. The person will say it themselves.${unseen}
+      user: `Write a first draft for a 30 to 45 second video of 6 to 10 lines, 75 to 110 spoken words in total. The person will say it themselves.${unseen}
 Work in this order, because the lines depend on it:
-1. angle: the one thing this video says, in at most 20 words, and the feeling a viewer leaves with.
+1. angle: the one thing this video says, in at most 20 words, and the feeling a viewer leaves with. format: the id of the way of telling it that this material asks for, not the safest one.
 2. openings: 6 candidates, each a different way to open. way names it.
 3. endings: 4 candidates, each a different way to end. way names it.
 4. lines: the script, using the opening and the ending that belong together best and are true. Not necessarily word for word. line is exactly what is said in one shot, at most 18 words.
@@ -197,15 +191,16 @@ ${wrap(`${notes(request)}\n${list}`)}`,
       system,
       user: `You are the script editor. Below is a colleague's draft for a 30 to 45 second video, with the other openings and endings they considered. Make it one that gets watched to the end, or leave alone what already works.${unseen}
 Read it aloud in your head as a stranger would, thumb ready. Then go through it:
+- Shape: does it really go the way its format goes, and avoid its trap? If the material would be told better another way, tell it that way.
 - Opening: does it pass both tests? If another candidate, or one you write from the material, pulls harder and is as true, use it.
 - Every line: does it earn the next one? Is it concrete? Would this person say it? Cut what only comments or repeats, and rewrite what sounds written.
 - The middle: is there a snag or a shift? Is the payoff late, and more concrete than anything before it?
 - Ending: does it do one of the things an ending does, or does it sum up?
 Add no fact that is not in the material or a source. A rewritten line that keeps a fact keeps its number.
-Return the finished script: 6 to 8 lines, 75 to 110 words in total, each at most 18 words.
+Return the finished script: 6 to 10 lines, 75 to 110 words in total, each at most 18 words.
 ${cite}
 reply: one sentence of at most 20 words to the author, saying which angle the script takes and what they should check. Do not mention a draft or an editor.
-${wrap(`${notes(request)}\n${list}Angle: ${draft.angle}\nOther openings: ${draft.openings.map((o) => `${o.line} (${o.way})`).join(" | ")}\nOther endings: ${draft.endings.map((o) => `${o.line} (${o.way})`).join(" | ")}\nDraft:\n${draft.lines.map((l, i) => `${i + 1}. ${l.line}${l.sources.length ? ` [${l.sources.join(", ")}]` : ""}`).join("\n")}\nMeasured: ${draft.faults.join(" ") || "nothing wrong"}`)}`,
+${wrap(`${notes(request)}\n${list}Angle: ${draft.angle}\n${draft.format ? `Format: ${draft.format}\n` : ""}Other openings: ${draft.openings.map((o) => `${o.line} (${o.way})`).join(" | ")}\nOther endings: ${draft.endings.map((o) => `${o.line} (${o.way})`).join(" | ")}\nDraft:\n${draft.lines.map((l, i) => `${i + 1}. ${l.line}${l.sources.length ? ` [${l.sources.join(", ")}]` : ""}`).join("\n")}\nMeasured: ${draft.faults.join(" ") || "nothing wrong"}`)}`,
     };
   }
   const now = request.lines
@@ -217,7 +212,7 @@ ${wrap(`${notes(request)}\n${list}Angle: ${draft.angle}\nOther openings: ${draft
   return {
     system,
     user: `You are improving a script together with its author. Do what they ask now, and change nothing else: copy every other line word for word. Return the whole script, one entry per shot, each line at most 24 words, 20 lines at most.
-The lines you do write or change follow everything above; the others are the author's and stay.
+The lines you do write or change follow everything above; the others are the author's and stay. When they ask for another way of telling it, that is a new script from the same facts: go through it from the first line to the last.
 If they ask a question instead of a change, answer it in reply and return the script unchanged. If you cannot do it honestly, say so in reply.
 The numbers in square brackets are sources, not part of a line.
 ${cite}
@@ -244,7 +239,7 @@ ${wrap(`Line: ${request.line}\nHow it was meant to be filmed: ${request.directio
       system: `You review short vertical videos before they are published, the way an experienced editor does: honest, specific, never mean. You see contact sheets, read left to right and top to bottom, three frames for each shot in order, each marked with its shot number.
 Never comment on anybody's body, looks, age, skin, clothes, home or accent.
 ${MATERIAL}${inLanguage(request.lang, "verdict and problem are, and so is ask unless fix is line, because then it is a line of the video,")}`,
-      user: `Watch this cut as a stranger would, thumb ready to scroll on. Would the first second stop you? Does every shot show what is said? Is anything cut off, overlapping, unreadable, empty, or the same as the shot before? Where would people leave? Does the end land?
+      user: `Watch this cut as a stranger would, thumb ready to scroll on. Would the first second stop you? Does every shot show what is said? Is anything cut off, overlapping, unreadable, empty, or the same as the shot before? Does it look designed by one hand, or like slides from a template: small things in the middle of a flat colour, icons, the same entrance every time? Where would people leave? Does the end land?
 verdict: one honest sentence of at most 25 words, to the person who made it.
 notes: at most 4, the most damaging first, and none when it is ready. shot counts from 1. problem: what a viewer notices, at most 18 words. fix: scene when the animation has to change, line when the words do, retake when only filming again helps, none for advice. ask: for scene, exactly what to change, as told to the motion designer, at most 40 words; for line, the new line itself; for retake, how to film it; for none, "".
 ${wrap(`${request.seconds.toFixed(0)} seconds, ${request.music ? "with" : "without"} music.\n${request.shots.map((s, i) => `${i + 1}. [${s.kind}, ${s.seconds.toFixed(1)} s] says: ${s.line}${s.visual ? ` | meant to show: ${s.visual}` : ""}`).join("\n")}`)}`,
@@ -313,7 +308,7 @@ export function resultSchema(task: WritingTask): Record<string, unknown> {
     if (Array.isArray(node)) return node.map(strip);
     if (!node || typeof node !== "object") return node;
     // Strict structured output rejects size keywords; zod still enforces them on the reply.
-    const banned = ["$schema", "minLength", "minItems", "maxItems"];
+    const banned = ["$schema", "minLength", "minItems", "maxItems", "default"];
     return Object.fromEntries(
       Object.entries(node)
         .filter(([k]) => !banned.includes(k))

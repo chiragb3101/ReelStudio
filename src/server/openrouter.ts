@@ -2,7 +2,7 @@ import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
 import { aiResults, heroShape, MAX_TAKES, written, type AiRequest, type AiResult, type WritingTask } from "@/core/ai-contract";
 import { tidyColours } from "@/core/look";
-import { fitRecipe } from "@/core/setup";
+import { fitRecipe, photosFor } from "@/core/setup";
 import { faultsOf } from "./craft";
 import { readUpTo } from "./read";
 import type { Plan } from "@/core/plans";
@@ -202,14 +202,16 @@ async function script(request: Of<"script">, job: Job): Promise<AiResult<"script
 async function plan(request: Of<"plan">, job: Job): Promise<AiResult<"plan">> {
   const made = await write("plan", buildPrompt(request), job);
   if (made.shots.length !== request.script.length) throw new Error("the plan does not match its script");
+  const look = { ...made.look, ...tidyColours(made.look), style: request.motion === "auto" ? made.look.style : request.motion, motif: made.look.motif.trim().slice(0, 400) };
   return {
     ...made,
-    look: { ...made.look, ...tidyColours(made.look), motif: made.look.motif.trim().slice(0, 400) },
+    look,
     music: { ...made.music, prompt: made.music.prompt.trim().slice(0, 600) },
     shots: made.shots.map((shot) => {
       const s = fitRecipe(shot, request.recipe);
       const prompt = canDraw() ? s.picture.trim().slice(0, 1000) : "";
-      return { ...s, picture: prompt ? { prompt, sig: sign(secret(), `picture:${prompt}`) } : null };
+      const photos = request.recipe === "none" || request.recipe === "light" ? [] : s.photos.map((p) => ({ ...p, cut: p.cut && !p.person, find: p.find.trim().slice(0, 60) })).filter((p) => p.find).slice(0, photosFor(look.style));
+      return { ...s, photos, picture: prompt ? { prompt, sig: sign(secret(), `picture:${prompt}`) } : null };
     }),
   };
 }
@@ -242,11 +244,11 @@ export function applyEdits(code: string, edits: readonly { find: string; replace
 }
 
 async function scene(request: Of<"scene">, job: Job): Promise<AiResult<"scene">> {
-  const made = await write("scene", scenePrompt(request, ICONS), job, request.frames);
+  const made = await write("scene", scenePrompt(request, ICONS), job, request.sheet && !request.now ? [request.sheet] : request.frames);
   const bare = made.code.replace(/^\s*```\w*\n|\n```\s*$/g, "").trim();
   const code = bare || applyEdits(request.now, made.edits);
   if (!code || code.length > 24_000 || !/draw/.test(code)) throw new Error(`the scene came back unusable (${bare.length} letters, ${made.edits.length} edits)`);
-  return { code, sounds: made.sounds.slice(0, 8), speaks: made.speaks };
+  return { code, sounds: made.sounds.slice(0, 3), speaks: made.speaks };
 }
 
 /** Music comes as a stream of pieces, each encoded by itself. */

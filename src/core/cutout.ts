@@ -39,6 +39,7 @@ export class Cutter {
   private readonly small = document.createElement("canvas");
   private readonly mask = document.createElement("canvas");
   private readonly whole = document.createElement("canvas");
+  private readonly rim = document.createElement("canvas");
 
   constructor(private readonly model: ImageSegmenter) {}
 
@@ -62,8 +63,8 @@ export class Cutter {
     return { figure, light: sum / n / 255 };
   }
 
-  /** The same picture with everything but the person see-through. Good until the next call. */
-  cut(pic: Picture): Picture {
+  /** The same picture with everything but the person see-through, with a white edge like a sticker if wanted. Good until the next call. */
+  cut(pic: Picture, sticker = false): Picture {
     const h = Math.max(1, Math.round((LOOK_W * pic.height) / pic.width));
     const { small, mask, whole } = this;
     if (small.width !== LOOK_W || small.height !== h) {
@@ -104,6 +105,19 @@ export class Cutter {
     ctx.globalCompositeOperation = "source-in";
     ctx.drawImage(pic.image, 0, 0, w, tall);
     ctx.globalCompositeOperation = "source-over";
-    return { image: whole, width: w, height: tall };
+    const { rim } = this;
+    if (sticker) {
+      rim.width = w;
+      rim.height = tall;
+    }
+    const edge = sticker ? rim.getContext("2d") : null;
+    if (!edge) return { image: whole, width: w, height: tall };
+    for (let i = 0; i < 16; i++) edge.drawImage(mask, Math.cos((i / 8) * Math.PI) * 11, Math.sin((i / 8) * Math.PI) * 11, w, tall);
+    edge.globalCompositeOperation = "source-in";
+    edge.fillStyle = "#F8F6F0";
+    edge.fillRect(0, 0, w, tall);
+    edge.globalCompositeOperation = "source-over";
+    edge.drawImage(whole, 0, 0);
+    return { image: rim, width: w, height: tall };
   }
 }

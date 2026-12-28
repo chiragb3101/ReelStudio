@@ -1,7 +1,8 @@
 import { normal } from "./captions";
+import { soundOf } from "./effects";
 import { clipSound } from "./listen";
 import { readAudio } from "./media";
-import { add, bed, effect, RATE } from "./synth";
+import { add, bed, RATE } from "./synth";
 import type { Segment, Timeline } from "./timeline";
 import { FPS, SAMPLE_RATE, type Clip, type Energy, type Music, type SoundKind } from "./types";
 
@@ -22,7 +23,9 @@ export function cuesOf(timeline: Timeline): Cue[] {
     const begins = s.startFrame / FPS;
     const from = s.sound?.start ?? 0;
     const moves = s.shot.transition === "zoom" || s.shot.transition === "wipe";
-    if (s.index > 0 && (moves || (s.layout && s.fresh))) cues.push({ at: begins, kind: "whoosh", gain: 0.5 });
+    // A run of whips is a rhythm, not a row of events.
+    if (s.index > 0 && s.shot.transition === "whip") cues.push({ at: begins, kind: "whoosh", gain: 0.3 });
+    else if (s.index > 0 && (moves || (s.layout && s.fresh))) cues.push({ at: begins, kind: "whoosh", gain: 0.5 });
     if (!s.layout) continue;
     for (const { word, kind } of s.shot.art?.sounds.slice(0, 8) ?? []) {
       const wanted = normal(word);
@@ -194,7 +197,7 @@ export class Mix {
       }
     }
     for (const cue of this.cues) {
-      const { sound, lead } = effect(cue.kind);
+      const { sound, lead } = await soundOf(cue.kind);
       const at = cue.at - lead - s.startFrame / FPS;
       if (at * RATE < length && at * RATE + sound.length > 0) for (const side of sides) add(side, sound, at, cue.gain);
     }

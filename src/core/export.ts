@@ -14,6 +14,7 @@ import { openCutter } from "./cutout";
 import { drawFrame, type Picture } from "./draw";
 import { openInput, openPicture, UserError } from "./media";
 import { loadFonts } from "./paint";
+import { isSticker } from "./setup";
 import { Mix } from "./sound";
 import { buildTimeline, type Segment } from "./timeline";
 import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, SAMPLE_RATE, type Clip, type Project } from "./types";
@@ -108,7 +109,7 @@ export async function exportReel(options: {
           forgetAct(act);
           throw new UserError(`The animation in shot ${segment.index + 1} stopped working. Try again. If it happens again, change that animation in Cut.`);
         }
-        drawFrame(ctx, segment, i, image && cut && pic ? cut.cut(pic) : pic, project.style, { image, cut: !!cut });
+        drawFrame(ctx, segment, i, image && cut && pic ? cut.cut(pic, isSticker(project)) : pic, project.style, { image, cut: !!cut });
         image?.close();
         const frame = segment.startFrame + i;
         await picture.add(frame / FPS, 1 / FPS);

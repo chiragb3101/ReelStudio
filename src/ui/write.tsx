@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { askAi } from "@/core/ai";
 import type { AiResult } from "@/core/ai-contract";
+import { askFor, FORMATS, type Format } from "@/core/formats";
 import { aboutOf, myProfile } from "@/core/profile";
 import { countWords, figures, isApproved, newShot, speakingSeconds, splitIntoLines, withoutLost } from "@/core/project";
 import { MAX_REEL_SECONDS, type Shot, type Source } from "@/core/types";
@@ -130,7 +131,7 @@ export function WriteStep() {
 
 type Part = "opening" | "ending";
 
-const IDEAS = ["Make it shorter", "Add a fact with a source", "Sound more like me"];
+const IDEAS = ["Make it shorter", "Add a fact with a source"];
 
 /** Asking for changes, next to the script they change. */
 function Chat({
@@ -149,6 +150,7 @@ function Chat({
   const [ask, setAsk] = useState("");
   const [all, showAll] = useState(false);
   const [sent, setSent] = useState("");
+  const [telling, setTelling] = useState(false);
   const shown = all ? chat : chat.slice(-2);
   async function send(text: string) {
     const wish = text.trim();
@@ -196,12 +198,24 @@ function Chat({
           <button type="button" className="chip shrink-0" onClick={() => onOther("ending")}>
             Other endings
           </button>
+          <button type="button" className="chip shrink-0" onClick={() => setTelling(true)}>
+            Tell it another way
+          </button>
           {IDEAS.map((t) => (
             <button key={t} type="button" className="chip shrink-0" onClick={() => void send(t)}>
               {t}
             </button>
           ))}
         </div>
+      )}
+      {telling && (
+        <Formats
+          close={() => setTelling(false)}
+          onPick={(f) => {
+            setTelling(false);
+            void send(askFor(f));
+          }}
+        />
       )}
       <form
         className="mt-3 flex items-end gap-2"
@@ -223,6 +237,24 @@ function Chat({
         </IconButton>
       </form>
     </section>
+  );
+}
+
+/** Other shapes for the same material. */
+function Formats({ onPick, close }: { onPick: (f: Format) => void; close: () => void }) {
+  return (
+    <Dialog open title="Tell it another way" onClose={close}>
+      <ul className="grid">
+        {FORMATS.map((f) => (
+          <li key={f.id} className="border-b border-rule last:border-0">
+            <button type="button" className="w-full py-3 text-left" onClick={() => onPick(f)}>
+              <span className="block font-semibold">{f.name}</span>
+              <span className="mt-0.5 block text-sm text-soft">{f.what}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Dialog>
   );
 }
 

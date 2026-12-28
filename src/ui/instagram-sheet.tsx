@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { askStatus, connect, disconnect, post, trending } from "@/core/instagram";
 import type { InstagramSong, InstagramStatus } from "@/core/instagram-contract";
-import { postText } from "@/core/project";
+import { wholePost } from "@/core/project";
 import type { Music } from "@/core/types";
 import { useStudio } from "@/state/studio";
 import { Button, Dialog, Icon, Notice, Row, useErrorText } from "./kit";
@@ -136,7 +136,7 @@ export function InstagramSheet({ video, close }: { video: Blob; close: () => voi
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
   const { song } = project.music ?? {};
-  const caption = postText(project);
+  const caption = wholePost(project);
 
   async function send() {
     const control = new AbortController();

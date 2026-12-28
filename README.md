@@ -96,7 +96,7 @@ On a computer, Film offers **Film with your phone**: the phone scans a code and 
 
 ## Host it
 
-Any host that runs Next.js works, including serverless. The server only serves the page and its `/api` routes. Footage is edited on the device. When AI is used, ideas, answers, chat, script lines and words heard in a take go through the server to OpenRouter. So do small still frames: of an animation when it is checked, with a grey figure for you but with your own screenshot if the shot has one; of a take when you ask how it was; and of the whole reel when you ask for a review. What you put in your profile stays in the browser and goes along only when something is written for you. The finished video passes through only when you post it to Instagram. A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
+Any host that runs Next.js works, including serverless. The server only serves the page and its `/api` routes. Footage is edited on the device. When AI is used, ideas, answers, chat, script lines and words heard in a take go through the server to OpenRouter. So do small still frames: of an animation when it is checked, with a grey figure for you but with your own screenshot if the shot has one; of a take when you ask how it was; and of the whole reel when you ask for a review. What you put in your profile stays in the browser and goes along only when something is written for you. The finished video passes through only when you post it to Instagram. For styles that show photographs, the browser itself asks Wikipedia and Wikimedia Commons for them, by the name of the thing, such as "steel mill". A voice recording is sent only to copy a voice, and goes on to ElevenLabs.
 
 ## How it works
 
@@ -109,6 +109,7 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/core/graphics.ts` | Simple graphics from plain data, for when there is no AI. |
 | `src/core/cutout.ts` | Cuts the person out, on the device, so a scene can play behind them. |
 | `src/core/synth.ts`, `sound.ts` | Compose background music and effects on the device, and mix them under the voice. |
+| `src/core/effects.ts`, `public/sounds/` | Nine recordings of real things, such as a till and a keyboard, all public domain or CC0. |
 | `src/core/hindi.ts` | Matches Hindi, Hinglish and Urdu spellings of what was said. |
 | `src/core/export.ts` | Decodes clips, draws, encodes H.264 and AAC with [Mediabunny](https://mediabunny.dev), then reopens the file to check it. |
 | `src/core/player.ts` | Plays the edit on a canvas, driven by the audio clock. |
@@ -123,6 +124,9 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/core/pair.ts`, `src/server/pairs.ts`, `src/ui/phone.tsx` | A phone as the camera. |
 | `src/core/profile.ts`, `launch.ts` | What the person said about themselves, and the prompt for the agent that built their app. |
 | `src/server/craft.ts` | What the writer knows about openings, endings and what holds in between. |
+| `src/core/formats.ts` | The 13 ways to tell a story, for the writer and for the person who asks for another. |
+| `src/server/styles.ts` | The 10 editing styles: how to plan a reel in it, how to draw it, and one finished scene to learn from. |
+| `src/core/commons.ts`, `photos.ts`, `isolate.ts` | Find photographs that may be used, free them from a plain background, and keep the ones a scene shows. |
 | `src/state/maker.ts` | Everything AI does to a reel: questions, script, plan, voices, pictures. |
 | `src/app/api/ai/route.ts` | The AI endpoint. Checks origin, input and limits. |
 | `src/app/api/voice/route.ts` | Copies and deletes a person's own voice. |
@@ -147,6 +151,14 @@ Matching captions to a recorded voice downloads a speech model of about 80 MB fr
 - **Ways to open** are adapted from the [hook-writer](https://github.com/social-media-skills/skills) and [reels-scripting](https://github.com/charlie947/social-media-skills) skills (both MIT).
 
 Claims that circulate without a source, such as sends counting 3 to 5 times a like, are left out. How to end, and what holds in the middle, is editors' practice and not measured.
+
+### How it is edited
+
+Ten styles, each a skill of its own in `src/server/styles.ts`: News, Photo story, Collage, Archive, Poster, Big type, Screens, Paper, Sketch and Character. All work with you on camera or without. The rules of the cut they share, such as a picture for every noun and no even beat, stand above them.
+
+- **Photographs** come from the Wikipedia article about the thing, then from a search on Wikimedia Commons. Only public domain, CC0 and CC BY are used. CC BY needs the maker named, so those credits go under your post text by themselves. Company logos, app screens and very recent events are mostly not there: add a screenshot of your own for those.
+- **Headlines** on screen are the real titles of the pages a line takes its facts from, with the site's name. A scene is told never to make one up.
+- **What the styles were learned from:** the first 20 to 26 seconds of four reels, looked at as still frames without sound ([Varun Mayya](https://www.youtube.com/shorts/EulzqBfNrvg), [again](https://www.youtube.com/shorts/SBOarpDAc9s), [Aevy TV](https://www.youtube.com/shorts/GwKusq0XdzY), [100x Engineers](https://www.youtube.com/shorts/2rxlBUlZDCc)), and the ideas, not the code, of these open skills: [vertical-video-editing-skills](https://github.com/nopefallacy/vertical-video-editing-skills), [talking-head-editor](https://github.com/jihatasika-cmd/talking-head-editor), [reels-India](https://github.com/GallivantGujju/reels-India-), [ghost-editor](https://github.com/kurbaitaev/ghost-editor), [herk-edit-kit](https://github.com/nateherkai/herk-edit-kit) (all MIT) and [motionmaxxing](https://github.com/Tejashmakwana/motionmaxxing) (Apache 2.0). That is craft by imitation. None of it has been measured on viewers.
 
 ### Limits
 

@@ -14,6 +14,9 @@ export const FACES = [
   { family: "Baloo 2", file: "round-hi", weight: "800", range: HINDI },
   { family: "Rozha One", file: "serif", weight: "400", range: LATIN },
   { family: "Rozha One", file: "serif-hi", weight: "400", range: HINDI },
+  // For headlines that mix voices: heavy capitals, and italics under a marker.
+  { family: "Anton", file: "poster", weight: "400", range: LATIN },
+  { family: "Playfair Italic", file: "accent", weight: "800", range: LATIN },
 ] as const;
 export const BODY = { family: "DM Sans", file: "body", weight: "100 1000", range: LATIN } as const;
 
@@ -42,7 +45,7 @@ let loaded: Promise<unknown> | null = null;
 /** Canvas silently substitutes a font that has not loaded, so wait for them. */
 export function loadFonts(): Promise<unknown> {
   loaded ??= Promise.all(
-    FACES.map(async (f) => {
+    [...FACES, BODY].map(async (f) => {
       const face = new FontFace(f.family, await fontFile(f.file), { weight: f.weight, unicodeRange: f.range });
       document.fonts.add(await face.load());
     }),

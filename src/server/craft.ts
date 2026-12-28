@@ -1,3 +1,4 @@
+import { FORMATS } from "@/core/formats";
 import { countWords } from "@/core/project";
 
 /*
@@ -5,6 +6,13 @@ import { countWords } from "@/core/project";
  * and how the lines in between hold. Where they come from, and what they are not based on, is in the README.
  * They guide what the model writes, and are never a reason to change the person's own lines.
  */
+
+/** Which way to tell it. Without one, every script comes out as the same three tips. */
+export const TELLING = `WAYS TO TELL IT. A script has one of these shapes, chosen for the material and held to the end. Do not mix two, and do not fall back on tips with a hook in front.
+${FORMATS.map((f) => `- ${f.name} (${f.id}): ${f.how}`).join("\n")}
+Whichever it is: somebody could draw every line. Swap the general word for the thing ("productivity" is an inbox at midnight, "growth" is a queue at the door). Names of tools, amounts, times, places and what people really said, whenever the material has them.
+Name things that can be photographed. An editor puts the thing itself on screen the moment it is said, so "a container port in Gujarat" gives them a picture and "the logistics sector" gives them nothing. At least every second line has one.
+Stay where the viewers live. For viewers in India amounts are in rupees, lakh and crore, and examples are the ones they have at home: UPI, the auto, the kirana, the exam, the landlord. Never carry over an American example, and never explain India to Indians.`;
 
 export const OPENING = `HOW IT OPENS. The first line decides whether a stranger stays. It is said within four seconds: at most 12 words, the subject clear in the first five.
 Find it in the material, do not invent it and hope the rest fits. Look for the most surprising result, the highest cost, the oddest exact detail, the sharpest opinion, or the moment everybody recognises. That is the raw material. Then open a gap only the next line can close.
@@ -42,7 +50,7 @@ export const MIDDLE = `HOW IT HOLDS.
 - About halfway something shifts: a snag, a reversal, a cost, a doubt. Attention is lost where everything goes well.
 - Every line earns the next one, by raising a small question or answering the last one in a way that raises another.
 - Each line is one shot and gives it something to see: a thing, a place, a person doing something, an amount. Cut lines that only comment.
-- Speech, not writing. Contractions, plain verbs, one thought to a line, the word that matters last. Vary the length: a long line, then one of three to six words. Never three fragments in a row.
+- Speech, not writing. Contractions, plain verbs, one thought to a line, the word that matters last. Vary the length: a long line, then one of three to six words. Never three fragments in a row. The one exception, once in a video: a run of three or four short whole sentences built the same way, for a list that grows.
 - Say it the way this person would to a friend across a table. If a line would look good on a poster, it is wrong.`;
 
 /** Phrases that tell a listener a machine wrote it, or that they have heard a thousand times. */
@@ -52,6 +60,8 @@ export const STALE = [
   "revolutionize", "seamless", "effortless", "in a world where", "imagine a world", "at the end of the day", "the truth is", "the reality is", "spoiler alert",
   "plot twist", "and honestly", "and that's when it hit me", "it hit me", "little did i know", "stop scrolling", "wait for it", "trust me", "follow for more", "link in bio", "smash that",
   "like and subscribe", "let me know in the comments", "drop a comment", "hope this helps", "thanks for watching", "the best part", "but here's",
+  "tapestry", "testament to", "elevate your", "harness the", "navigate the", "ever-evolving", "fast-paced world", "transform your", "next level", "take control of", "the key is", "simple but powerful",
+  "here's how", "here's why", "sound familiar", "what if i told you", "we've all been there", "it's that simple", "that's the power of", "ready to", "say goodbye to", "and the result",
 ];
 
 /** What can be measured in a draft without a model. Handed to the editor, who decides what to do about it. */
@@ -67,11 +77,16 @@ export function faultsOf(lines: readonly string[]): string[] {
   });
   if (total > 125) found.push(`${total} words in total is too long; stay under 110.`);
   for (let i = 0; i + 2 < counts.length; i++) {
-    if (counts[i] < 5 && counts[i + 1] < 5 && counts[i + 2] < 5) {
+    if (counts[i] < 4 && counts[i + 1] < 4 && counts[i + 2] < 4) {
       found.push(`Lines ${i + 1} to ${i + 3} are three fragments in a row.`);
       break;
     }
   }
+  // Lines of one length, read one after another, are what a machine sounds like.
+  if (counts.length > 4 && Math.max(...counts) - Math.min(...counts) < 5) found.push(`Every line has ${Math.min(...counts)} to ${Math.max(...counts)} words. Make one of them very short, and let another run.`);
+  const first = lines.map((l) => l.toLowerCase().match(/[\p{L}\p{N}']+/u)?.[0] ?? "");
+  const often = first.find((w) => w && first.filter((x) => x === w).length > Math.max(3, lines.length / 2));
+  if (often) found.push(`More than half of the lines begin with "${often}".`);
   lines.forEach((line, i) => {
     const plain = line.toLowerCase().replaceAll("’", "'");
     for (const phrase of STALE) if (plain.includes(phrase)) found.push(`Line ${i + 1} says "${phrase}", which is worn out.`);

@@ -19,6 +19,11 @@ export interface Setting {
   /** The scene is the ground itself, so nothing may be left see-through. */
   solid: boolean;
   locale: string;
+  /** The pages the line takes its facts from, as people read them. */
+  sources?: { title: string; site: string }[];
+  /** Everything on it is whipped in at the start, or away at the end, over ground that stays. */
+  enter?: boolean;
+  leave?: boolean;
 }
 
 /** What went wrong in a scene, in words the model that wrote it can use. */

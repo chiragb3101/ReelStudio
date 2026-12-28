@@ -22,11 +22,16 @@ export const RECIPE_NAMES: Record<Recipe, { name: string; what: string; icon: La
 };
 
 const MOTION_NAMES: Record<Motion, { name: string; what: string }> = {
-  auto: { name: "Pick for me", what: "What suits the script" },
-  type: { name: "Big type", what: "Words are the picture" },
-  screens: { name: "Clean screens", what: "Apps and interfaces" },
-  paper: { name: "Paper", what: "Cut-outs in layers" },
-  sketch: { name: "Sketch", what: "Drawn by hand" },
+  auto: { name: "Pick for me", what: "The style that suits your script" },
+  news: { name: "News", what: "Real photos and headlines that turn up as you name them" },
+  essay: { name: "Photo story", what: "Full-screen photographs and one large sentence" },
+  collage: { name: "Collage", what: "Real photos, torn paper and a red marker" },
+  docu: { name: "Archive", what: "Dark, like a documentary, with old photos and cuttings" },
+  poster: { name: "Poster", what: "Flat colour and one huge thing at a time" },
+  type: { name: "Big type", what: "The words are the picture" },
+  screens: { name: "Screens", what: "Apps and interfaces, seen from close by" },
+  paper: { name: "Paper", what: "Cut-outs in layers, like a pop-up book" },
+  sketch: { name: "Sketch", what: "Explained with a marker" },
   story: { name: "Character", what: "Someone lives the story" },
 };
 
@@ -278,9 +283,9 @@ export function SetupFlow({ onDone, onBack }: { onDone: () => void; onBack: () =
         {screen === "motion" && (
           <>
             <StepHead title="How should it move?" />
-            <div role="group" aria-label="Animation style" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div role="group" aria-label="Animation style" className="grid grid-cols-3 gap-2">
               {MOTIONS.map((m) => (
-                <Tile key={m} on={setup.motion === m} name={MOTION_NAMES[m].name} what={MOTION_NAMES[m].what} onClick={() => choose({ motion: m })}>
+                <Tile key={m} on={setup.motion === m} name={MOTION_NAMES[m].name} onClick={() => choose({ motion: m })}>
                   {m === "auto" ? (
                     <span className="grid aspect-[4/5] w-full place-items-center rounded-2xl bg-butter">
                       <Icon name="spark" size={34} />
@@ -291,6 +296,9 @@ export function SetupFlow({ onDone, onBack }: { onDone: () => void; onBack: () =
                 </Tile>
               ))}
             </div>
+            <p aria-live="polite" className="mt-3 text-soft">
+              {MOTION_NAMES[setup.motion].what}
+            </p>
           </>
         )}
         {screen === "hero" && (

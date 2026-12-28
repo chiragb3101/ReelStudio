@@ -17,7 +17,7 @@ import { importClip, importImage, UserError } from "@/core/media";
 import { cutOneTake } from "@/core/one-take";
 import { copyReel, mediaOf, newBrief, newProject, newShot, withoutLost } from "@/core/project";
 import { buildTimeline, trimToSpeech, type Timeline } from "@/core/timeline";
-import type { Clip, Project, Shot, Step } from "@/core/types";
+import type { Art, Clip, Project, Shot, Step } from "@/core/types";
 
 const CURRENT_KEY = "reelstudio-current";
 
@@ -71,6 +71,8 @@ export interface Studio {
     patch: Partial<Shot>,
     wanted: (s: Shot, p: Project) => boolean,
   ) => Promise<void>;
+  /** Hang a finished animation on a shot, with the photographs it shows. */
+  addArt: (projectId: string, shotId: string, art: Art, photos: readonly Clip[], wanted: (s: Shot, p: Project) => boolean) => Promise<void>;
   /** Play a stored track under the reel. */
   keepTrack: (projectId: string, clip: Clip, play: boolean) => Promise<void>;
   /**
@@ -421,6 +423,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [flush, keep, isOpen, updateShot, forgetUnused],
   );
 
+  const addArt = useCallback<Studio["addArt"]>(
+    async (projectId, shotId, art, photos, wanted) => {
+      const shot = latest.current.shots.find((s) => s.id === shotId);
+      if (!isOpen(projectId) || !shot || !wanted(shot, latest.current)) return;
+      for (const clip of photos) keep(clip);
+      updateShot(shotId, { art });
+      forgetUnused();
+      await flush();
+    },
+    [flush, keep, isOpen, updateShot, forgetUnused],
+  );
+
   const keepTrack = useCallback<Studio["keepTrack"]>(
     async (projectId, clip, play) => {
       if (!isOpen(projectId)) return;
@@ -615,6 +629,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       attachClip,
       removeClip,
       addMedia,
+      addArt,
       keepTrack,
       attachOneTake,
       listProjects: db.listProjects,
@@ -624,7 +639,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready, project, peek, peekTimeline, isOpen, session, clips, timeline, saveState, importing, focusShot, notice, dismissNotice, ai, copiesVoices, composes, checkAi, attachAsset, removeAsset, update, updateShot, setStep,
-      attachClip, removeClip, addMedia, keepTrack, attachOneTake, openProject, startProject, deleteProject,
+      attachClip, removeClip, addMedia, addArt, keepTrack, attachOneTake, openProject, startProject, deleteProject,
     ],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;

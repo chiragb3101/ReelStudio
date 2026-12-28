@@ -25,10 +25,28 @@ const SETTING: Setting = {
 
 /** One small scene per style, written by hand, so people see a style instead of reading about it. */
 export const STYLE_SAMPLES: Record<Exclude<Motion, "auto">, string> = {
+  news: `const pics=[(w,h)=>{ rect(0,0,w,h,{fill:"#9EC4DB"}); rect(0,h*.72,w,h,{fill:"#4F6470"}); for(let i=0;i<4;i++) rect(90+i*190,h*(.2+rnd(i+3)*.22),130,h,{fill:"#2E3C45"}); }];
+    function draw(t){ ground("#0E1116"); card(pics[0],540,1080,960,640,{r:44}); receipt(t,"The factory shut overnight",540,650,960,{hi:"shut overnight",when:-1,size:120});
+    rect(230,1450,620,140,{r:30,fill:"#F5B324"}); text("and nobody",540,1520,{size:96,font:"body",color:"#17150F"}); }`,
+  essay: `function draw(t){ const g=(w,h)=>{ rect(0,0,w,h,{fill:"#E8A15C"}); circle(w*.64,h*.36,h*.13,{fill:"#FFE3B0"}); path("M-700 0L-340 -260L-60 -60L240 -330L700 40V900H-700Z",w/2,h*.62,{fill:"#7B4A3A"}); path("M-700 60L-200 -120L260 40L700 -80V900H-700Z",w/2,h*.78,{fill:"#3A2A2A"}); };
+    g(W,H); rect(0,0,W,H,{fill:"rgba(20,12,10,.6)"}); text("Where the",540,430,{size:110,font:"body",color:"#FFFFFF"}); text("smoke begins",540,590,{size:150,font:"accent",color:"#FFC861",max:1000,height:200}); card(g,540,1140,820,860,{r:10,edge:10}); }`,
+  collage: `function draw(t){ ground("#F1EFE9",{kind:"paper"});
+    torn(470,1230,1020,700,{fill:"#F5B324",seed:4,rough:34}); torn(120,1600,460,280,{fill:"#17150F",seed:9});
+    group(600,1130,{rotate:-.06},()=>{ rect(-250,-380,500,760,{fill:"#FBFAF6",shadow:40}); for(let i=0;i<9;i++) rect(-195,-290+i*68,240+rnd(i)*150,20,{fill:"#1A1815"}); });
+    text("All of it",80,300,{size:150,font:"body",align:"left",color:"#17150F"}); strip("changed",430,520,{size:260,fill:"#17150F",rotate:-.02});
+    strip("same results",560,1560,{size:170,fill:"#E03A2A",rotate:-.05}); scribble("circle",640,1010,560,300,{p:1,color:"#E03A2A",width:20,t}); }`,
+  docu: `function draw(t){ ground("#12100E",{kind:"film",t});
+    group(640,520,{rotate:.06},()=>{ rect(-330,-250,660,500,{fill:"#E9E1D0"}); rect(-300,-220,600,440,{fill:"#4A4338"}); path("M-300 220V40L-190 -40L-90 40V-120H30V60L130 -30L300 90V220Z",0,0,{fill:"#17130F"}); });
+    group(500,1150,{rotate:-.04},()=>{ torn(0,0,900,800,{fill:"#EFE6D2",seed:6,dots:false,rough:14}); rect(-350,-235,690,150,{fill:"#F5B324"});
+      text("One night",0,-160,{size:190,font:"accent",color:"#1B1712",max:680}); for(let i=0;i<18;i++) rect(-380+(i%3)*262,20+Math.floor(i/3)*52,190+rnd(i)*45,18,{fill:"rgba(27,23,18,.35)"}); });
+    scribble("circle",500,1000,860,270,{p:1,color:"#D8412F",width:16,t}); grain(t,.3); }`,
+  poster: `function draw(t){ ground("#E5391F"); rect(0,0,W,940,{fill:"#F4F1E8"});
+    text("40%",60,480,{font:"poster",size:640,align:"left",color:"#E5391F",max:960,height:760});
+    for(let i=0;i<50;i++) rect(60+(i%10)*97,1080+Math.floor(i/10)*97,82,82,{fill:i<20?"#F4F1E8":"rgba(0,0,0,.22)"}); }`,
   type: `function draw(t){ ground("#17150F");
-    text("SAY",540,480,{size:520,color:"#FFFFFF",max:1000});
-    rect(0,740,W,440,{fill:C.accent}); text("IT",540,970,{size:520,color:C.ink,max:1000});
-    text("BIG",540,1460,{size:520,color:"#FFFFFF",max:1000}); }`,
+    group(60,420,{sy:1.7},()=>text("STOP",0,0,{font:"poster",size:460,align:"left",color:"#FFFFFF",max:960}));
+    text("planning",60,870,{font:"accent",size:260,align:"left",color:C.accent,max:960});
+    for(let i=0;i<4;i++) text("MORE",60,1130+i*210,{font:"poster",size:240,align:"left",color:"#FFFFFF",alpha:i===3?1:.3}); }`,
   screens: `function draw(t){ ground("#EEF1F5");
     phone(540,980,760,(w,h)=>{ rect(0,0,w,h,{fill:"#FFFFFF"}); text("Today",28,100,{size:44,align:"left",color:C.ink,font:"body"});
       for(let i=0;i<5;i++){ rect(24,150+i*112,w-48,92,{r:22,fill:i===1?C.accent:"#F3F4F6"}); circle(70,196+i*112,18,{fill:i===1?C.ink:"#C9CDD4"}); rect(108,182+i*112,180-i*18,28,{r:14,fill:i===1?C.ink:"#C9CDD4"}); } });
@@ -58,7 +76,7 @@ export function Sample({ code, tall = true, className = "" }: { code: string; ta
   const height = (tall ? FRAME_H : FRAME_W * 1.25) * SCALE;
   useEffect(() => {
     let live = true;
-    const act = rehearse(code, SETTING, []);
+    const act = rehearse(code, SETTING, new Map());
     void act.frame(Math.floor(SECONDS * 30 * 0.6), SCALE).then((image) => {
       // From the bottom up: a character stands there.
       if (live && image) canvas.current?.getContext("2d")?.drawImage(image, 0, height - image.height);
