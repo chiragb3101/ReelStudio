@@ -1,4 +1,4 @@
-import type { Opening } from "./hooks";
+import type { Opening, SeenHook } from "./hooks";
 
 export const TONES = ["direct", "story", "teach", "provoke", "chatty", "rally"] as const;
 export type Tone = (typeof TONES)[number];
@@ -270,6 +270,34 @@ export interface Message {
   text: string;
 }
 
+/** The five beats every reel is built from, in this order. */
+export const BEATS = ["hook", "trigger", "outcome", "result", "action"] as const;
+export type BeatPart = (typeof BEATS)[number];
+export interface Beat {
+  part: BeatPart;
+  /** What happens in it. Not yet the words that are said. */
+  what: string;
+  /** A detail only the person has, asked for as a question, and what they said. */
+  missing: string;
+  answer: string;
+}
+export interface Outline {
+  angle: string;
+  format: string;
+  beats: Beat[];
+}
+
+/** A first line to pick, with its first picture. */
+export interface Hook {
+  line: string;
+  why: string;
+  seen: SeenHook;
+  see: string;
+}
+
+/** Where they are in Write. */
+export type Writing = "idea" | "questions" | "outline" | "hook" | "script";
+
 /** What the person told us before and while writing. */
 export interface Brief {
   /** The idea these questions were about. */
@@ -279,6 +307,11 @@ export interface Brief {
   /** How many of the questions and requests they have been through. */
   at: number;
   chat: Message[];
+  /** Missing on older reels: `writingAt` in project.ts works it out. */
+  view?: Writing;
+  outline?: Outline;
+  /** Hooks on offer, what they were written for, and the one that was picked. */
+  hooks?: { made: string; offers: Hook[]; picked: string };
 }
 
 export const CAPTION_LOOKS = ["marker", "mixed", "block", "plain"] as const;

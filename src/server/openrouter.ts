@@ -6,11 +6,12 @@ import { fitRecipe, photosFor } from "@/core/setup";
 import { faultsOf } from "./craft";
 import { readUpTo } from "./read";
 import type { Plan } from "@/core/plans";
+import { BEATS } from "@/core/types";
 import { canCopyVoices, readStock, speak } from "./elevenlabs";
 import { askPlan, PlanError } from "./own-plan";
 import { scenePrompt } from "./scene-prompt";
 import { ICONS } from "./icons";
-import { buildPrompt, researchPrompt, resultSchema, scriptPrompt, type Found } from "./prompts";
+import { buildPrompt, outlinePrompt, researchPrompt, resultSchema, scriptPrompt, type Found } from "./prompts";
 import { sign, signed } from "./sign";
 
 const BASE = "https://openrouter.ai/api/v1";
@@ -69,9 +70,9 @@ const messages = ({ system, user }: { system: string; user: string }, pictures: 
   },
 ];
 
-const ROOM: Partial<Record<WritingTask, number>> = { plan: 12_000, script: 6000, draft: 8000, scene: 10_000 };
+const ROOM: Partial<Record<WritingTask, number>> = { plan: 12_000, script: 6000, draft: 8000, outline: 4000, scene: 10_000 };
 /** How hard to think. Pictures in motion are worth it; the rest should come back quickly. */
-const EFFORT: Partial<Record<WritingTask, "low" | "medium">> = { plan: "low", scene: "low", draft: "low", script: "low" };
+const EFFORT: Partial<Record<WritingTask, "low" | "medium">> = { plan: "low", scene: "low", draft: "low", script: "low", outline: "low" };
 
 async function write<T extends WritingTask>(
   task: T,
@@ -166,25 +167,41 @@ async function research(request: Of<"script">, { signal, plan }: Job): Promise<{
 
 const link = aiResults.script.shape.lines.element.shape.sources.element;
 
-/** Written once with several ways to open and end, then gone over by an editor who sees what was measured in it. */
-async function firstDraft(request: Of<"script">, found: Found[], findings: string, job: Job): Promise<z.infer<(typeof written)["script"]>> {
+/** All five beats in their order, whatever came back. */
+async function outline(request: Of<"outline">, job: Job): Promise<AiResult<"outline">> {
+  const made = await write("outline", outlinePrompt(request), job);
+  const beats = BEATS.map((part) => {
+    const beat = made.beats.find((b) => b.part === part);
+    if (!beat?.what.trim()) throw new Error(`the outline has no ${part}`);
+    return { part, what: beat.what.trim().slice(0, 1200), missing: beat.missing.trim().slice(0, 300) };
+  });
+  return { angle: made.angle.trim().slice(0, 400), format: made.format.slice(0, 40), beats, reply: made.reply.trim() };
+}
+
+/** From the outline to a script: the writer first, then an editor who sees what was measured in it. */
+async function firstDraft(given: Of<"script">, found: Found[], findings: string, job: Job): Promise<z.infer<(typeof written)["script"]>> {
+  const request = given.outline ? given : { ...given, outline: withAnswers(await outline({ ...given, task: "outline", now: null, ask: "", chat: [] }, job)) };
   const draft = await write("draft", scriptPrompt(request, found, findings), job);
+  const kept = <T extends { lines: { line: string; sources: number[] }[] }>(made: T): T =>
+    // What they picked is what opens it, to the letter.
+    request.hook ? { ...made, lines: [{ line: request.hook.line, sources: made.lines[0].sources }, ...made.lines.slice(1)] } : made;
   try {
     const faults = faultsOf(draft.lines.map((l) => l.line));
     // Whatever time the draft left, but never so long that the draft itself is lost.
-    const signal = AbortSignal.any([job.signal, AbortSignal.timeout(60_000)]);
-    return await write("script", scriptPrompt(request, found, findings, { ...draft, faults }), { ...job, signal });
+    const signal = AbortSignal.any([job.signal, AbortSignal.timeout(70_000)]);
+    return kept(await write("script", scriptPrompt(request, found, findings, { ...draft, faults }), { ...job, signal }));
   } catch (e) {
     job.signal.throwIfAborted();
     console.error("the draft stays as first written", e);
-    return draft;
+    return kept(draft);
   }
 }
+const withAnswers = (o: AiResult<"outline">) => ({ angle: o.angle, format: o.format, beats: o.beats.map((b) => ({ ...b, answer: "" })) });
 
 async function script(request: Of<"script">, job: Job): Promise<AiResult<"script">> {
   const { pages, findings } = await research(request, job);
   const known = new Map<string, Found>();
-  for (const page of [...pages, ...request.lines.flatMap((l) => l.sources)]) {
+  for (const page of [...pages.filter((p) => new URL(p.url).pathname.length > 1), ...request.lines.flatMap((l) => l.sources)]) {
     if (!known.has(page.url) && link.safeParse(page).success) known.set(page.url, page);
   }
   const found = [...known.values()];
@@ -409,6 +426,8 @@ export function answer(request: AiRequest, job: Job): Promise<AiResult<AiRequest
   switch (request.task) {
     case "questions":
       return questions(request, job);
+    case "outline":
+      return outline(request, job);
     case "script":
       return script(request, job);
     case "plan":

@@ -25,7 +25,7 @@ describe("faultsOf", () => {
     expect(same).toContain('begin with "we"');
   });
   it("finds a script that is too long, and dashes", () => {
-    const faults = faultsOf(["A short start.", ...Array.from({ length: 9 }, () => Array.from({ length: 15 }, () => "word").join(" ")), "One — two."]).join("\n");
+    const faults = faultsOf(["A short start.", ...Array.from({ length: 11 }, () => Array.from({ length: 15 }, () => "word").join(" ")), "One — two."]).join("\n");
     expect(faults).toMatch(/words in total is too long/);
     expect(faults).toContain("has a dash");
   });

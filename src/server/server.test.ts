@@ -11,7 +11,9 @@ const shot = (picture = "") => ({ role: "camera", angle: "close", asset: "", dir
 const look = { motif: "price tags", bg: "#101010", alt: "#fafafa", ink: "#202020", pop: "#ff0000", lettering: "round" };
 const planned = { title: "Charge more", look, music: { mood: "drive", prompt: "Drums" }, accent: "yellow", post: "Raise it. #pricing", shots: [shot("A price tag"), shot(), shot()] };
 const plan = { task: "plan", idea: "Founders undercharge", tone: "direct", script: ["Too cheap.", "Raise it.", "Today."], assets: [] };
-const draft = { task: "script", idea: "Founders undercharge", tone: "direct", answers: [], assets: [], lines: [], ask: "", chat: [] };
+const beats = (["hook", "trigger", "outcome", "result", "action"] as const).map((part) => ({ part, what: `What happens in ${part}.`, missing: "" }));
+const outline = { angle: "One idea", format: "turn", beats };
+const draft = { task: "script", idea: "Founders undercharge", tone: "direct", answers: [], assets: [], outline, lines: [], ask: "", chat: [] };
 let visitor = 0;
 const ask = (body: unknown, headers: Record<string, string> = {}) =>
   POST(
@@ -86,7 +88,7 @@ describe("/api/ai", () => {
   const writer = (annotations: unknown[], lines: unknown[]) =>
     vi.fn<typeof fetch>(async (_url, init) => {
       const { tools } = JSON.parse(String(init?.body)) as { tools?: unknown };
-      const message = tools ? { content: "A fact.", annotations } : { content: JSON.stringify({ angle: "One idea", openings: [], endings: [], reply: "Done.", lines }) };
+      const message = tools ? { content: "A fact.", annotations } : { content: JSON.stringify({ endings: [], reply: "Done.", lines }) };
       return Response.json({ choices: [{ message }] });
     });
   const page = (url: string, title = "Study") => ({ type: "url_citation", url_citation: { url, title, content: "text" } });
@@ -115,7 +117,7 @@ describe("/api/ai", () => {
         if (body.includes("web_search")) return Response.json({ choices: [{ message: { content: "NOTHING", annotations: [] } }] });
         bodies.push(body);
         if (writes++) return second();
-        const content = JSON.stringify({ angle: "One idea", openings: [{ way: "gap", line: "Let that sink in." }], endings: [], lines: [{ line: "Let that sink in.", sources: [] }], reply: "Drafted." });
+        const content = JSON.stringify({ endings: [], lines: [{ line: "Let that sink in.", sources: [] }], reply: "Drafted." });
         return Response.json({ choices: [{ message: { content } }] });
       });
     };
@@ -126,6 +128,29 @@ describe("/api/ai", () => {
 
     vi.stubGlobal("fetch", answers(() => new Response("no", { status: 400 })));
     expect(await (await ask(draft)).json()).toEqual({ result: { reply: "Drafted.", lines: [{ line: "Let that sink in.", sources: [] }] } });
+  });
+
+  it("makes the outline first when there is none, and refuses one with a beat missing", async () => {
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes("web_search")) return Response.json({ choices: [{ message: { content: "NOTHING", annotations: [] } }] });
+      bodies.push(body);
+      const made = bodies.length === 1 ? { ...outline, reply: "One story." } : { endings: [], lines: [{ line: "They paid late, and I said nothing.", sources: [] }], reply: "Done." };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(made) } }] });
+    }));
+    expect((await ask({ ...draft, outline: null })).status).toBe(200);
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]).toContain("What happens in trigger.");
+
+    vi.stubGlobal("fetch", reply(JSON.stringify({ ...outline, beats: beats.slice(1), reply: "" })));
+    expect((await ask({ task: "outline", idea: "Founders undercharge", tone: "direct", answers: [], assets: [] })).status).toBe(502);
+  });
+
+  it("opens on the hook they picked, to the letter", async () => {
+    vi.stubGlobal("fetch", writer([], [{ line: "My own better hook.", sources: [] }, { line: "Then it went on.", sources: [] }]));
+    const { result } = (await (await ask({ ...draft, hook: { line: "I charged 400 for a year.", see: "" } })).json()) as { result: AiResult<"script"> };
+    expect(result.lines.map((l) => l.line)).toEqual(["I charged 400 for a year.", "Then it went on."]);
   });
 
   it("keeps a plan to the layout that was chosen", async () => {
@@ -300,7 +325,7 @@ describe("prompts", () => {
       const asked = buildPrompt({ task: "questions", idea: "Maine ek app banaya", tone: "direct", lang, about: "", launch: false }).system;
       expect(asked).toContain("in plain English");
       expect(asked).not.toMatch(/in Hinglish|in Hindi/);
-      const chat = scriptPrompt({ task: "script", idea: "Maine ek app banaya", tone: "direct", lang, faceless: false, about: "", launch: false, answers: [], assets: [], lines: [], ask: "", chat: [] }, [], "").system;
+      const chat = scriptPrompt({ task: "script", idea: "Maine ek app banaya", tone: "direct", lang, faceless: false, about: "", launch: false, answers: [], assets: [], outline: null, hook: null, lines: [], ask: "", chat: [] }, [], "").system;
       expect(chat).toMatch(/The video is in Hin/);
       expect(chat).toContain("reply is in English");
     }

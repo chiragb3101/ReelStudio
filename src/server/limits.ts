@@ -7,6 +7,8 @@ const HOUR = 3_600_000;
 /** What each request costs us, in US cents, rounded up. Limits are counted in these. */
 export const CENTS: Record<AiRequest["task"], number> = {
   questions: 1,
+  outline: 1,
+  direct: 1,
   /** Includes looking facts up on the web. */
   script: 5,
   plan: 4,

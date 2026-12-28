@@ -5,7 +5,7 @@ import { SPOKEN, TONES, type Asset, type Brief, type Question, type Spoken, type
 import { AGENT_PROMPT } from "@/core/launch";
 import type { Making } from "@/state/maker";
 import { useStudio } from "@/state/studio";
-import { ActionBar, Button, Dialog, Icon, IconButton, Notice, PasteHint, Poster, Row, Segmented, StepHead, useBackGuard, useErrorText, usePastedFiles } from "./kit";
+import { ActionBar, Button, Dialog, Icon, IconButton, Notice, PasteHint, Poster, Row, Segmented, StepHead, Tools, useBackGuard, useErrorText, usePastedFiles } from "./kit";
 
 const TONE_NAMES: Record<Tone, string> = {
   direct: "Straight to it",
@@ -16,7 +16,7 @@ const TONE_NAMES: Record<Tone, string> = {
   rally: "Get us moving",
 };
 
-const SPOKEN_NAMES: Record<Spoken, string> = { en: "English", hinglish: "Hinglish", hi: "हिन्दी" };
+export const SPOKEN_NAMES: Record<Spoken, string> = { en: "English", hinglish: "Hinglish", hi: "हिन्दी" };
 
 export const mediaAccept = "image/*,video/*,.mov,.mp4,.webm,.m4v";
 
@@ -26,8 +26,16 @@ export function Idea({
   onNext,
   onWrite,
   onVideo,
+  onAnswers,
+  onLanguage,
+  begun,
 }: {
   error: string;
+  /** Back to what they were asked, when there is anything. */
+  onAnswers: (() => void) | null;
+  onLanguage: (language: string) => void;
+  /** There is a script already, so this is a look back. */
+  begun: boolean;
   onNext: () => void;
   onWrite: () => void;
   onVideo: () => void;
@@ -79,7 +87,7 @@ export function Idea({
           label="Language of the video"
           value={language}
           options={SPOKEN.map((value: string) => ({ value, label: SPOKEN_NAMES[value as Spoken] }))}
-          onChange={(next) => update({ language: next })}
+          onChange={onLanguage}
         />
         <Segmented
           label="Who is in it"
@@ -93,6 +101,7 @@ export function Idea({
       </div>
       <div className="mt-2">
         <Row icon="mic" label={TONE_NAMES[tone]} detail="How it sounds" onClick={() => setPicking(true)} />
+        {onAnswers && <Row icon="chat" label="Your answers" detail="What you told me about it" onClick={onAnswers} />}
       </div>
       <Dialog open={picking} title="How should it sound?" onClose={() => setPicking(false)}>
         {TONES.map((t) => (
@@ -109,23 +118,17 @@ export function Idea({
         ))}
       </Dialog>
       {error && <Notice tone="error">{error}</Notice>}
-      <div className="mt-2 -ml-5 flex flex-wrap">
-        {!launch && (
-          <>
-            <Button variant="quiet" onClick={onWrite}>
-              <Icon name="text" />
-              Write it myself
-            </Button>
-            <Button variant="quiet" onClick={onVideo}>
-              <Icon name="upload" />I have a video
-            </Button>
-          </>
-        )}
-        <Button variant="quiet" onClick={() => update({ launch: !launch })}>
-          <Icon name={launch ? "back" : "share"} />
-          {launch ? "Something else" : "Announce an app"}
-        </Button>
-      </div>
+      {!begun && (
+        <Tools
+          label="Other ways to start"
+          className="mt-3"
+          tools={[
+            !launch && { icon: "text", label: "Write it myself", act: onWrite },
+            !launch && { icon: "upload", label: "I have a video", act: onVideo },
+            { icon: launch ? "back" : "share", label: launch ? "Something else" : "Announce an app", act: () => update({ launch: !launch }) },
+          ]}
+        />
+      )}
       <ActionBar>
         <Button variant="primary" size="lg" disabled={idea.trim().length < 3} onClick={onNext}>
           Next
@@ -273,7 +276,7 @@ export function Questions({ brief, error, onDone, onBack }: { brief: Brief; erro
           disabled={importing}
           onClick={() => (last ? onDone() : change({ at: at + 1 }))}
         >
-          {last ? "Write a draft" : given ? "Next" : asset ? "Not now" : "Skip"}
+          {last ? "Make the outline" : given ? "Next" : asset ? "Not now" : "Skip"}
         </Button>
       </ActionBar>
     </div>
@@ -282,7 +285,9 @@ export function Questions({ brief, error, onDone, onBack }: { brief: Brief; erro
 
 const WORKING = {
   asking: "Getting your questions ready",
-  writing: "Writing a draft",
+  outline: "Working out the story",
+  hooks: "Trying ways to begin",
+  writing: "Writing your script",
   planning: "Directing your reel",
   making: "Filling your shots",
 };
@@ -293,6 +298,8 @@ export function Working({ making, stop }: { making: Making; stop: () => void }) 
   return (
     <div className="page">
       <StepHead title={title} aside={making.stage === "making" ? `${making.done} of ${making.total}` : undefined}>
+        {making.stage === "outline" && "Five beats, before any words."}
+        {making.stage === "hooks" && "Each with the picture that goes with it."}
         {making.stage === "writing" && "Looking up facts too, if it needs any."}
         {making.stage === "planning" && "Angles, layouts, animation and music."}
       </StepHead>

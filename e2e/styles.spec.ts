@@ -53,6 +53,8 @@ test("the example of every style is drawn, with photographs that were found for 
     switch (body.task) {
       case "questions":
         return answer({ questions: [], assets: [] });
+      case "outline":
+        return answer({ angle: "Every style", format: "", reply: "", beats: ["hook", "trigger", "outcome", "result", "action"].map((part) => ({ part, what: "A style.", missing: "" })) });
       case "script":
         return answer({ reply: "Here it is.", lines: all.map(({ line, style }) => ({ line, sources: style === "news" ? [{ title: "Steel got cheaper again | The Example", url: "https://www.example.org/steel" }] : [] })) });
       case "scene":
@@ -83,6 +85,7 @@ test("the example of every style is drawn, with photographs that were found for 
   await page.getByRole("textbox", { name: "Your idea" }).fill("Every style there is");
   await page.getByRole("button", { name: "No camera" }).click();
   await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Skip to the script" }).click();
   await page.getByRole("button", { name: "Approve script" }).click();
   await page.getByRole("button", { name: "Choose for me" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cut it" }).click({ timeout: 60_000 });

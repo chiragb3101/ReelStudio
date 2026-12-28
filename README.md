@@ -2,10 +2,12 @@
 
 Make a reel in minutes, with yourself in it. ReelStudio asks the right questions, drafts the script with you, tells you what to film and from which angle, looks at your takes, and puts them together with your screenshots, animation written for every line, captions and music. In English, Hindi or Hinglish, with you on camera or without. The reel is edited and exported in the browser, with no account.
 
-1. **Write.** Say what the reel is about, in which language, and whether you want to be in it. It asks a few questions, and for things worth showing, such as a screenshot of your app. Then it drafts a script, links the source of every fact it added, and changes the script as you talk to it. Pick from other openings and endings, too. Once you approve it, you choose how the reel shares the screen with you, how it moves, a character if it has one, and how it sounds. Nothing is planned or made before that. Or write your own lines.
+1. **Write.** Say what the reel is about, in which language, and whether you want to be in it. It asks a few questions, and for things worth showing, such as a screenshot of your app. Then four agents take turns, and you decide between them: an outline of the story (hook, trigger, outcome, result, call to action), five openings to pick from, the script for 45 to 60 seconds, and an editor's pass over it. The source of every fact it added is linked. The idea, your answers, the outline, the hook and the language stay one tap away, and the script can be rewritten from any of them. Once you approve it, you choose how the reel shares the screen with you, how it moves, a character if it has one, and how it sounds. Nothing is planned or made before that. Or write your own lines.
 2. **Film.** Every approved line becomes a shot: you on camera with an angle and a framing guide, something of yours on screen, or an animation. Record or upload, paste a screenshot with Cmd+V or Ctrl+V where one is asked for, see what to fix before you record and get a score after, and say the lines that go over pictures. Animations are made while you film. Whatever you skip can be filled in for you.
 3. **Cut.** The reel is already assembled, captioned and scored. Animation plays around you, below, above or behind you, or full screen. Change it by asking, change words, music, voice, trims, order and style, or have an editor's eye go over the whole cut.
 4. **Finish.** Download a 1080×1920 MP4, a cover image and the post text, or post to Instagram where that is set up.
+
+A chat goes along through all four steps. It answers, makes the change you ask for, and every change can be undone. On a wide screen it stays open beside the reel.
 
 Questions, drafts, chat and shot plans need an AI key on the server (below). Without one, the app still takes a script and your footage to a finished MP4.
 
@@ -124,7 +126,9 @@ Any host that runs Next.js works, including serverless. The server only serves t
 | `src/core/pair.ts`, `src/server/pairs.ts`, `src/ui/phone.tsx` | A phone as the camera. |
 | `src/core/profile.ts`, `launch.ts` | What the person said about themselves, and the prompt for the agent that built their app. |
 | `src/core/hooks.ts`, `src/server/openings.ts` | How a reel begins: said, heard and seen, and real first lines with their links. |
-| `src/server/craft.ts` | What the writer knows about openings, endings and what holds in between. |
+| `skills/` | What each writing agent knows, one folder per agent, in plain Markdown. Start with [its README](skills/README.md). |
+| `src/server/skills.ts`, `craft.ts` | Read those folders, fill them in, and measure a script before the editor gets it. |
+| `src/state/direct.ts`, `undo.ts`, `src/ui/chat.tsx` | The chat in every step: which changes it may make, and how they are taken back. |
 | `src/core/formats.ts` | The 13 ways to tell a story, for the writer and for the person who asks for another. |
 | `src/server/styles.ts` | The 10 editing styles: how to plan a reel in it, how to draw it, and one finished scene to learn from. |
 | `src/core/commons.ts`, `photos.ts`, `isolate.ts` | Find photographs that may be used, free them from a plain background, and keep the ones a scene shows. |

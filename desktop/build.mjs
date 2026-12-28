@@ -15,7 +15,7 @@ if (made.status !== 0) process.exit(1);
 await rm(out, { recursive: true, force: true });
 // Only what the server runs on. Next also puts the whole project there, with the .env files that hold
 // this computer's keys, and the app goes to other people.
-for (const name of ["server.js", "package.json", ".next", "node_modules"]) {
+for (const name of ["server.js", "package.json", ".next", "node_modules", "skills"]) {
   await cp(join(root, ".next/standalone", name), join(server, name), {
     recursive: true,
     verbatimSymlinks: true,

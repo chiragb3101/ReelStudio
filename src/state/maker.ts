@@ -8,9 +8,9 @@ import { TEMPO } from "@/core/synth";
 import { estimateCaptions } from "@/core/listen";
 import { importPicture, importVoice, UserError } from "@/core/media";
 import { aboutOf, myProfile } from "@/core/profile";
-import { isFilmed, needsVoice, newBrief, newId, ownTakes, plainWords, relined, voiceOf } from "@/core/project";
+import { hooksFor, isFilmed, needsVoice, newBrief, newId, opens, ownTakes, plainWords, relined, talked, voiceOf } from "@/core/project";
 import { BED_VOLUME, CAPTIONS_FOR, DEFAULT_SETUP } from "@/core/setup";
-import type { Asset, Clip, Graphic, MadeVoice, Project, Shot } from "@/core/types";
+import type { Asset, Clip, Graphic, Hook, MadeVoice, Outline, Project, Shot } from "@/core/types";
 import { shows, useStudio, type Studio } from "./studio";
 
 export const ACCENTS: Record<(typeof ACCENT_NAMES)[number], string> = {
@@ -25,6 +25,8 @@ const POOL = 3;
 
 export type Making =
   | { stage: "asking" }
+  | { stage: "outline" }
+  | { stage: "hooks" }
   | { stage: "writing" }
   | { stage: "planning" }
   /** Voices and pictures, by what is finished. */
@@ -128,6 +130,8 @@ async function question(studio: Studio, signal: AbortSignal) {
     brief: {
       ...newBrief(),
       about: idea.trim(),
+      view: "questions" as const,
+      chat: p.brief?.chat ?? [],
       questions: made.questions.map((q) => ({ ...q, answer: "" })),
       // Something they added for an earlier version of the idea is still theirs.
       assets: [
@@ -138,27 +142,93 @@ async function question(studio: Studio, signal: AbortSignal) {
   }));
 }
 
+const answered = (p: Project) =>
+  (p.brief?.questions ?? []).filter((q) => q.answer.trim()).map((q) => ({ question: q.text.slice(0, 300), answer: q.answer.trim().slice(0, 1000) }));
+const lately = (p: Project) => (p.brief?.chat ?? []).slice(-8).map((m) => ({ ...m, text: m.text.slice(0, 1000) }));
+/** A beat nobody wrote anything in says nothing. */
+const beaten = (o: Outline | undefined): Outline | null => (o ? { angle: o.angle, format: o.format, beats: o.beats.map((b) => ({ ...b, what: b.what.trim().slice(0, 1200), answer: b.answer.trim().slice(0, 1000) })) } : null);
+
+/** What happens in the video, beat by beat, or the outline there is changed the way `ask` says. */
+async function outline(studio: Studio, ask: string, signal: AbortSignal) {
+  const p = studio.peek();
+  checked({ ...p, shots: [] });
+  const now = ask ? beaten(p.brief?.outline) : null;
+  const { reply, ...made } = await askAi(
+    {
+      task: "outline", idea: p.idea, tone: p.tone, lang: p.language, faceless: !!p.faceless, about: aboutOf(myProfile()), launch: !!p.launch,
+      answers: answered(p), assets: listed(p), now, ask, chat: lately(p),
+    },
+    signal,
+  );
+  signal.throwIfAborted();
+  if (!studio.isOpen(p.id)) return;
+  studio.update(({ brief }) => ({
+    brief: {
+      ...talked(brief, ask, reply || (ask ? "Done." : "Here is how I would tell it.")),
+      view: "outline",
+      outline: {
+        ...made,
+        // An answer stays with the question it was given to.
+        beats: made.beats.map((b) => ({ ...b, answer: (b.missing && brief?.outline?.beats.find((o) => o.part === b.part && o.missing === b.missing)?.answer) || "" })),
+      },
+    },
+  }));
+}
+
+/** First lines to choose from. */
+async function hooks(studio: Studio, ask: string, signal: AbortSignal) {
+  const p = studio.peek();
+  const { openings } = await askAi(
+    {
+      task: "openings", part: "opening", idea: p.idea.trim().slice(0, 4000), tone: p.tone, lang: p.language, faceless: !!p.faceless, about: aboutOf(myProfile()),
+      // An older reel has no outline: its script says what it is about.
+      script: p.brief?.outline ? [] : p.shots.map((s) => s.line.trim().slice(0, 600)).filter(Boolean).slice(0, 20), outline: beaten(p.brief?.outline), ask,
+    },
+    signal,
+  );
+  signal.throwIfAborted();
+  if (!studio.isOpen(p.id)) return;
+  studio.update(({ brief }) => ({
+    brief: {
+      ...(ask ? talked(brief, ask, "Here are five more.") : (brief ?? newBrief())),
+      view: "hook",
+      hooks: { made: hooksFor(p), offers: openings.slice(0, 5).map((o) => ({ ...o, line: o.line.trim().slice(0, 600) })), picked: "" },
+    },
+  }));
+}
+
+export interface Writes {
+  /** What to change about the script there is. */
+  ask?: string;
+  /** Written from the outline, whatever is there now. */
+  fresh?: boolean;
+  /** The first line, when it was picked. */
+  hook?: Hook | null;
+  /** The language it is to be in from now on. */
+  language?: string;
+}
+
 /** A first draft, or the next version of the script after `ask`. */
-async function script(studio: Studio, ask: string, signal: AbortSignal) {
+async function script(studio: Studio, { ask = "", fresh = false, hook = null, language }: Writes, signal: AbortSignal) {
   const before = studio.peek();
   const lines = checked(before);
-  const brief = before.brief ?? newBrief();
+  const lang = language ?? before.language;
   const made = await askAi(
     {
       task: "script",
       idea: before.idea,
       tone: before.tone,
-      lang: before.language,
+      lang,
       faceless: !!before.faceless,
       about: aboutOf(myProfile()),
       launch: !!before.launch,
-      answers: brief.questions
-        .filter((q) => q.answer.trim())
-        .map((q) => ({ question: q.text.slice(0, 300), answer: q.answer.trim().slice(0, 1000) })),
+      answers: answered(before),
       assets: listed(before),
-      lines: lines.map((s) => ({ line: s.line.trim(), sources: s.sources ?? [] })),
-      ask,
-      chat: brief.chat.slice(-8).map((m) => ({ ...m, text: m.text.slice(0, 1000) })),
+      outline: beaten(before.brief?.outline),
+      hook: hook && { line: hook.line, see: hook.see.slice(0, 300) },
+      lines: fresh ? [] : lines.map((s) => ({ line: s.line.trim(), sources: s.sources ?? [] })),
+      ask: fresh ? "" : ask,
+      chat: lately(before),
     },
     signal,
   );
@@ -166,7 +236,7 @@ async function script(studio: Studio, ask: string, signal: AbortSignal) {
   if (!studio.isOpen(before.id)) return;
   const now = studio.peek();
   const shots = [
-    ...relined(now.shots.filter((s) => s.line.trim()), made.lines),
+    ...relined(now.shots.filter((s) => s.line.trim()), made.lines).map((s, i) => (i === 0 && hook ? { ...s, ...opens(hook) } : s)),
     ...now.shots.filter((s) => !s.line.trim() && s.clipId),
   ];
   const kept = new Set(ownTakes({ ...now, shots }));
@@ -176,14 +246,9 @@ async function script(studio: Studio, ask: string, signal: AbortSignal) {
   }
   studio.update((p) => ({
     shots,
-    brief: {
-      ...(p.brief ?? newBrief()),
-      chat: [
-        ...(p.brief?.chat ?? []),
-        ...(ask ? [{ from: "you" as const, text: ask }] : []),
-        { from: "app" as const, text: made.reply || (ask ? "Done." : "Here is a first draft.") },
-      ],
-    },
+    // What a viewer reads around the video was in the old language.
+    ...(lang === p.language ? {} : { language: lang, cover: { ...p.cover, title: null }, postText: null }),
+    brief: { ...talked(p.brief, ask, made.reply || (ask ? "Done." : "Here is a first draft.")), view: "script" },
   }));
 }
 
@@ -375,11 +440,26 @@ export function useMaker() {
       setMaking({ stage: "asking" });
       return run(question);
     }, [run]),
-    /** Write the script, or change it the way `ask` says. */
-    script: useCallback(
+    /** What happens in it, or that changed the way `ask` says. */
+    outline: useCallback(
       (ask = "") => {
+        setMaking({ stage: "outline" });
+        return run((s, signal) => outline(s, ask, signal));
+      },
+      [run],
+    ),
+    hooks: useCallback(
+      (ask = "") => {
+        setMaking({ stage: "hooks" });
+        return run((s, signal) => hooks(s, ask, signal));
+      },
+      [run],
+    ),
+    /** Write the script, or change it. */
+    script: useCallback(
+      (how: Writes = {}) => {
         setMaking({ stage: "writing" });
-        return run((s, signal) => script(s, ask, signal));
+        return run((s, signal) => script(s, how, signal));
       },
       [run],
     ),

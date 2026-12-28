@@ -33,8 +33,7 @@ async function goTo(page: Page, step: "Film" | "Cut" | "Finish") {
 }
 
 async function useCard(page: Page) {
-  await page.getByRole("button", { name: "More options" }).click();
-  await page.getByRole("button", { name: "Use a text card" }).click();
+  await page.getByRole("button", { name: "Text card" }).click();
 }
 
 /** Play the cut to the end: only a reel that was watched closes the Cut arc. */
@@ -85,6 +84,7 @@ test("a stranger goes from a script to a finished MP4", async ({ page }, info) =
   await expect(page.getByText("All shots ready").first()).toBeVisible();
 
   await goTo(page, "Cut");
+  await page.getByRole("button", { name: "Words", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue(HOOK);
   await page.getByRole("button", { name: /^Shot 2,/ }).click();
   await expect(page.getByRole("textbox", { name: "Captions" })).toHaveValue(STORY);
@@ -201,7 +201,7 @@ test("editing keeps what was made honest", async ({ page }) => {
   const tool = (name: string) => page.getByRole("radio", { name }).or(page.getByRole("button", { name, exact: true })).first();
   await page.getByRole("button", { name: /^Shot 2,/ }).click();
   await tool("Shot").click();
-  await page.getByRole("button", { name: "Film this instead" }).click();
+  await page.getByRole("button", { name: "Film it instead" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Film it" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Shot 2" })).toBeVisible();
   await skipTo(page, "Cut");
@@ -249,7 +249,6 @@ test("a failed save says so and keeps the footage already stored", async ({ page
       return put.apply(this, args);
     };
   });
-  await page.getByRole("button", { name: "More options" }).click();
   await upload(page, fixture("landscape.mov"), "Upload another");
   await expect(page.getByText(/save/i).filter({ hasText: /n’t|not|failed/i }).first()).toBeVisible({ timeout: 30_000 });
   expect(await stored()).toEqual(before);

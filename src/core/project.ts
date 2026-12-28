@@ -1,4 +1,4 @@
-import type { Brief, Clip, MadeVoice, Project, Shot } from "./types";
+import type { Brief, Clip, Hook, MadeVoice, Project, Shot, Writing } from "./types";
 
 export function newId(): string {
   // randomUUID only exists on secure origins; a LAN address on a phone is not one.
@@ -100,6 +100,40 @@ export function isApproved(shots: readonly Shot[]): boolean {
 }
 
 export const newBrief = (): Brief => ({ about: "", questions: [], assets: [], at: 0, chat: [] });
+
+/** Where Write opens. Reels from before there was an outline have only their questions and their script. */
+export function writingAt(p: Pick<Project, "brief" | "shots">): Writing {
+  const { brief } = p;
+  const asked = !!brief && brief.questions.length + brief.assets.length > 0;
+  const view = brief?.view;
+  const there = { idea: true, questions: asked, outline: !!brief?.outline, hook: !!brief?.outline || p.shots.length > 0, script: true };
+  if (view && there[view]) return view;
+  if (p.shots.length) return "script";
+  return asked && brief.at >= 0 ? "questions" : "idea";
+}
+
+/** What hooks are written for. When it changes, those on offer no longer fit. */
+export const hooksFor = (p: Pick<Project, "language" | "faceless" | "brief">) =>
+  JSON.stringify([p.language, !!p.faceless, p.brief?.outline?.beats.map((b) => [b.what, b.answer])]);
+
+/** Both sides of one exchange in the chat. */
+export const talked = (brief: Brief | undefined, ask: string, reply: string): Brief => ({
+  ...(brief ?? newBrief()),
+  chat: [...(brief?.chat ?? []), ...(ask ? [{ from: "you" as const, text: ask }] : []), { from: "app" as const, text: reply }].slice(-60),
+});
+
+/** Another wording in place of one line. A figure taken from another line brings that line's source along. */
+export function reworded(shots: readonly Shot[], id: string, text: string): Shot[] {
+  const line = text.trim();
+  const numbers = new Set(figures(line).split(" ").filter(Boolean));
+  const from = shots.flatMap((s) => (figures(s.line).split(" ").some((n) => numbers.has(n)) ? (s.sources ?? []) : []));
+  const sources = from.filter((s, at) => from.findIndex((x) => x.url === s.url) === at).slice(0, 6);
+  return shots.map((s) => (s.id === id ? { ...s, line, sources } : s));
+}
+
+/** The first picture of a hook belongs to its line. */
+export const opens = (hook: Pick<Hook, "line" | "seen" | "see">): Pick<Shot, "opening"> =>
+  hook.see.trim() ? { opening: { line: hook.line.trim(), seen: hook.seen, see: hook.see.trim().slice(0, 300), sound: "" } } : {};
 
 export const plainWords = (title: string) => ({ kind: "words" as const, title, items: [], prefix: "", suffix: "" });
 

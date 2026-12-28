@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SAID } from "@/core/hooks";
-import { OPENING, STALE } from "./craft";
+import { HOOK, STALE } from "./craft";
 import { OPENINGS } from "./openings";
 
 describe("real openings", () => {
@@ -17,7 +17,7 @@ describe("real openings", () => {
     for (const o of OPENINGS) expect(STALE.filter((phrase) => o.line.toLowerCase().includes(phrase))).toEqual([]);
   });
   it("reach the writer without their numbers, which would be taken for facts", () => {
-    expect(OPENING).toContain(OPENINGS[0].line);
-    for (const o of OPENINGS) expect(OPENING).not.toContain(o.proof);
+    expect(HOOK).toContain(OPENINGS[0].line);
+    for (const o of OPENINGS) expect(HOOK).not.toContain(o.proof);
   });
 });

@@ -12,6 +12,7 @@ import { FPS, FRAME_H, FRAME_W, MAX_REEL_SECONDS, type CoverLayout, type Project
 import { useStudio } from "@/state/studio";
 import { useWorkshop } from "@/state/workshop";
 import { ActionBar, Button, Dialog, Icon, Notice, Row, Segmented, Slider, StepHead, timecode, useErrorText } from "./kit";
+import { DirectChat } from "./chat";
 import { InstagramSheet, useInstagram } from "./instagram-sheet";
 import { useRewards } from "./rewards";
 import { Ring } from "./ring";
@@ -457,6 +458,11 @@ export function FinishStep() {
                       ? "One step left."
                       : "Ready when you are."}
                 </p>
+                {left > 0 && (
+                  <Button className="text-sm" disabled={tooLong || importing} onClick={() => void start()}>
+                    Make it now without the rest
+                  </Button>
+                )}
               </>
             )}
           </div>
@@ -476,28 +482,25 @@ export function FinishStep() {
         )}
       </div>
       {result ? (
-        <Button variant="quiet" className="mt-4 self-center" onClick={() => void startProject()}>
-          <Icon name="plus" />
-          Make another reel
-        </Button>
+        <ActionBar>
+          <DirectChat step="finish" />
+          <Button size="lg" onClick={() => void startProject()}>
+            <Icon name="plus" />
+            Make another reel
+          </Button>
+        </ActionBar>
       ) : (
         <ActionBar>
+          <DirectChat step="finish" disabled={job.state === "working"} />
           {job.state === "working" ? (
             <Button size="lg" onClick={cancel}>
               Cancel
             </Button>
           ) : (
-            <>
-              {left > 0 && (
-                <Button size="lg" disabled={tooLong || importing} onClick={() => void start()}>
-                  Don’t wait
-                </Button>
-              )}
-              <Button variant="primary" size="lg" disabled={tooLong || importing || left > 0} onClick={() => void start()}>
-                {left > 0 && <span className="spinner" />}
-                {left > 0 ? `Animating, ${left} left` : "Make the video"}
-              </Button>
-            </>
+            <Button variant="primary" size="lg" disabled={tooLong || importing || left > 0} onClick={() => void start()}>
+              {left > 0 && <span className="spinner" />}
+              {left > 0 ? `Animating, ${left} left` : "Make the video"}
+            </Button>
           )}
         </ActionBar>
       )}
